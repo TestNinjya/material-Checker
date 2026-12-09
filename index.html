@@ -900,7 +900,6 @@ function renderQrItems() {
     `;
   }).join("");
 
-  // DOM生成後にQRコードを描画
   filtered.forEach(item => {
     const box = document.getElementById(`qr_box_${item.id}`);
     if (box && typeof QRCode !== "undefined") {
@@ -1243,87 +1242,157 @@ function initCustomLocationUI() {
 }
 
 // =========================================================================
-// ユーザー操作（クリック・ファイル選択・D&D）トリガーのJSON読込ボタン
+// ド素人の先生でも迷わない2大共有機能
+// ① 画面全体ドラッグ＆ドロップ読込  ② 「共有URLをコピー」→開くだけで自動反映
 // =========================================================================
-function applyImportedJsonText(rawText) {
-  try {
-    const parsed = JSON.parse(rawText);
-    if (Array.isArray(parsed.docs)) docsList = parsed.docs;
-    if (Array.isArray(parsed.qrItems)) qrItemsList = parsed.qrItems;
-    if (Array.isArray(parsed.customLocations)) {
-      customLocationsList = parsed.customLocations;
-      saveCustomLocations();
-      renderLocationSelects();
-    }
-    persistData();
-    renderDocs();
-    renderQrItems();
-    showToast("共有JSONを読み込み・反映しました", "📥");
-  } catch (err) {
-    showToast("JSONファイルの読み込みに失敗しました", "⚠️");
+function applyImportedPayload(parsed) {
+  if (!parsed || typeof parsed !== "object") return false;
+  if (Array.isArray(parsed.docs)) docsList = parsed.docs;
+  if (Array.isArray(parsed.qrItems)) qrItemsList = parsed.qrItems;
+  if (Array.isArray(parsed.customLocations)) {
+    customLocationsList = parsed.customLocations;
+    saveCustomLocations();
+    renderLocationSelects();
   }
+  persistData();
+  renderDocs();
+  renderQrItems();
+  return true;
 }
 
-function readJsonFileWithUserTrigger(file) {
+function readJsonFileAndApply(file) {
   if (!file) return;
   const reader = new FileReader();
   reader.onload = function (e) {
-    applyImportedJsonText(e.target.result);
+    try {
+      const parsed = JSON.parse(e.target.result);
+      if (applyImportedPayload(parsed)) {
+        showToast(`「${file.name}」の最新データを反映しました！`, "✅");
+      }
+    } catch (err) {
+      showToast("読み込めないファイル形式です（.jsonを選んでください）", "⚠️");
+    }
   };
   reader.readAsText(file);
 }
 
-function initJsonLoadTriggerButton() {
-  if (document.getElementById("sharedJsonLoadBtn")) return;
+function encodeShareDataToHash(obj) {
+  const json = JSON.stringify(obj);
+  const bytes = new TextEncoder().encode(json);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
 
-  // 隠しファイルピッカー（クリック時に開く）
-  const hiddenInput = document.createElement("input");
-  hiddenInput.type = "file";
-  hiddenInput.id = "sharedJsonFilePicker";
-  hiddenInput.accept = ".json,application/json";
-  hiddenInput.className = "hidden";
-  hiddenInput.addEventListener("change", (e) => {
-    const file = e.target.files && e.target.files[0];
-    readJsonFileWithUserTrigger(file);
-    e.target.value = "";
-  });
-  document.body.appendChild(hiddenInput);
+function decodeShareDataFromHash(hashStr) {
+  const binary = atob(hashStr);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const json = new TextDecoder().decode(bytes);
+  return JSON.parse(json);
+}
 
-  // クリックボタン生成（ドラッグ＆ドロップも受け付ける）
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.id = "sharedJsonLoadBtn";
-  btn.textContent = "📥 共有JSONを読み込む";
-  btn.title = "クリックでファイル選択、またはJSONファイルをドラッグ＆ドロップして反映";
-  btn.className =
-    "bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-2 rounded-lg text-xs font-bold transition flex items-center gap-1 shadow-xs";
+function copyShareUrlToClipboard() {
+  // URLが長くなりすぎないよう、添付ファイル本体(fileDataUrl)を除いた軽量データをURL化
+  const lightDocs = docsList.map(d => {
+    const copy = { ...d };
+    delete copy.fileDataUrl;
+    return copy;
+  });
+  const payload = {
+    docs: lightDocs,
+    qrItems: qrItemsList,
+    customLocations: customLocationsList
+  };
+  try {
+    const encoded = encodeShareDataToHash(payload);
+    const baseUrl = window.location.href.split("#")[0];
+    const shareUrl = `${baseUrl}#share=${encoded}`;
+    copyTextFallback(
+      shareUrl,
+      "🔗 共有URLをコピーしました！チャットやメールに貼って他の先生に送ってください"
+    );
+  } catch (e) {
+    showToast("共有URLの作成に失敗しました", "⚠️");
+  }
+}
 
-  // ユーザー操作：クリックでファイル選択ダイアログを起動
-  btn.addEventListener("click", () => {
-    hiddenInput.click();
-  });
+function checkAndLoadFromShareHash() {
+  const hash = window.location.hash || "";
+  if (!hash.startsWith("#share=")) return false;
+  try {
+    const encoded = hash.slice("#share=".length);
+    const parsed = decodeShareDataFromHash(encoded);
+    if (applyImportedPayload(parsed)) {
+      // 読み込み後はURLをすっきり戻す
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+      showToast("共有リンクから最新データを自動反映しました！", "🎉");
+      return true;
+    }
+  } catch (e) {
+    showToast("共有リンクのデータ読み込みに失敗しました", "⚠️");
+  }
+  return false;
+}
 
-  // ユーザー操作：ボタン上へのドラッグ＆ドロップで即読込
-  btn.addEventListener("dragover", (e) => {
-    e.preventDefault();
-    btn.classList.add("ring-2", "ring-amber-300", "bg-indigo-500");
-  });
-  btn.addEventListener("dragleave", () => {
-    btn.classList.remove("ring-2", "ring-amber-300", "bg-indigo-500");
-  });
-  btn.addEventListener("drop", (e) => {
-    e.preventDefault();
-    btn.classList.remove("ring-2", "ring-amber-300", "bg-indigo-500");
-    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-    readJsonFileWithUserTrigger(file);
-  });
-
-  // ヘッダー右側のバックアップ操作エリアに追加
+function setupEasyShareUI() {
+  // 1. ヘッダーに「🔗 共有URLをコピー」ボタンを追加
   const headerBackupArea = document.querySelector("header .flex.items-center.gap-2.text-xs");
-  if (headerBackupArea) {
-    headerBackupArea.appendChild(btn);
-  } else {
-    document.body.prepend(btn);
+  if (headerBackupArea && !document.getElementById("copyShareUrlBtn")) {
+    const shareBtn = document.createElement("button");
+    shareBtn.type = "button";
+    shareBtn.id = "copyShareUrlBtn";
+    shareBtn.onclick = copyShareUrlToClipboard;
+    shareBtn.className =
+      "bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-2 rounded-lg font-extrabold transition flex items-center gap-1 shadow-xs";
+    shareBtn.title = "今のデータをURLにしてコピー。他の先生は開くだけで反映されます";
+    shareBtn.textContent = "🔗 共有URLをコピー";
+    headerBackupArea.prepend(shareBtn);
+  }
+
+  // 2. 画面のどこにファイルを落としても読み込める「全画面ドロップ受け皿」を設置
+  if (!document.getElementById("fullScreenDropOverlay")) {
+    const overlay = document.createElement("div");
+    overlay.id = "fullScreenDropOverlay";
+    overlay.className =
+      "fixed inset-0 z-50 hidden bg-blue-900/80 backdrop-blur-xs flex items-center justify-center p-6 pointer-events-none";
+    overlay.innerHTML = `
+      <div class="border-4 border-dashed border-white rounded-3xl p-10 text-center text-white max-w-md">
+        <div class="text-5xl mb-3">📥</div>
+        <div class="text-xl font-extrabold">そのまま指を離すとデータを読み込みます</div>
+        <div class="text-sm text-blue-100 mt-1">共有フォルダのバックアップファイル（.json）を画面にドロップ</div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+
+    let dragCounter = 0;
+    window.addEventListener("dragenter", (e) => {
+      e.preventDefault();
+      dragCounter++;
+      overlay.classList.remove("hidden");
+    });
+    window.addEventListener("dragleave", (e) => {
+      e.preventDefault();
+      dragCounter--;
+      if (dragCounter <= 0) {
+        dragCounter = 0;
+        overlay.classList.add("hidden");
+      }
+    });
+    window.addEventListener("dragover", (e) => {
+      e.preventDefault();
+    });
+    window.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dragCounter = 0;
+      overlay.classList.add("hidden");
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file) readJsonFileAndApply(file);
+    });
   }
 }
 
@@ -1350,7 +1419,7 @@ function exportAllData() {
 function importAllData(event) {
   const file = event.target.files && event.target.files[0];
   if (!file) return;
-  readJsonFileWithUserTrigger(file);
+  readJsonFileAndApply(file);
   event.target.value = "";
 }
 
@@ -1358,9 +1427,10 @@ function importAllData(event) {
 window.addEventListener("load", () => {
   loadAllData();
   initCustomLocationUI();
-  initJsonLoadTriggerButton();
+  setupEasyShareUI();
   renderDocs();
   renderQrItems();
+  checkAndLoadFromShareHash();
 });
 </script>
 </body>
