@@ -703,6 +703,262 @@ function renderDocs() {
   }).join("");
 }
 
+function isSharedDocLink(pathStr) {
+  return /^https?:\/\//i.test(String(pathStr || "").trim());
+}
+
+function getDocOpenButtonHtml(doc) {
+  if (!doc || !doc.id) return "";
+  if (isSharedDocLink(doc.path)) {
+    return `
+      <button type="button" onclick="openDocItem('${doc.id}')" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold px-3 py-2 rounded-lg transition shadow-xs">
+        開く
+      </button>
+    `;
+  }
+  return `
+    <button type="button" onclick="openDocItem('${doc.id}')" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold px-3 py-2 rounded-lg transition shadow-xs">
+      資料を開く
+    </button>
+  `;
+}
+
+// =========================================================================
+// 大容量ファイル対応（IndexedDB 補助ストア：容量制限をなくす）
+// =========================================================================
+const DOC_DB_NAME = "teacher_sys_doc_files_db_v1";
+const DOC_DB_STORE = "files";
+let docFilesDbPromise = null;
+
+function openDocFilesDb() {
+  if (docFilesDbPromise) return docFilesDbPromise;
+  docFilesDbPromise = new Promise((resolve) => {
+    if (typeof indexedDB === "undefined") {
+      resolve(null);
+      return;
+    }
+    try {
+      const req = indexedDB.open(DOC_DB_NAME, 1);
+      req.onupgradeneeded = function (e) {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains(DOC_DB_STORE)) {
+          db.createObjectStore(DOC_DB_STORE, { keyPath: "id" });
+        }
+      };
+      req.onsuccess = function (e) {
+        resolve(e.target.result);
+      };
+      req.onerror = function () {
+        resolve(null);
+      };
+    } catch (err) {
+      resolve(null);
+    }
+  });
+  return docFilesDbPromise;
+}
+
+async function saveDocBinaryToDb(docId, fileObjOrDataUrl, fileName) {
+  const db = await openDocFilesDb();
+  if (!db || !docId) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(DOC_DB_STORE, "readwrite");
+      const store = tx.objectStore(DOC_DB_STORE);
+      const record = {
+        id: docId,
+        fileName: fileName || "document",
+        blob: fileObjOrDataUrl instanceof Blob ? fileObjOrDataUrl : null,
+        dataUrl: typeof fileObjOrDataUrl === "string" ? fileObjOrDataUrl : null,
+        savedAt: Date.now()
+      };
+      const req = store.put(record);
+      req.onsuccess = () => resolve(true);
+      req.onerror = () => resolve(false);
+    } catch (err) {
+      resolve(false);
+    }
+  });
+}
+
+async function loadDocBinaryFromDb(docId) {
+  const db = await openDocFilesDb();
+  if (!db || !docId) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(DOC_DB_STORE, "readonly");
+      const store = tx.objectStore(DOC_DB_STORE);
+      const req = store.get(docId);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => resolve(null);
+    } catch (err) {
+      resolve(null);
+    }
+  });
+}
+
+async function deleteDocBinaryFromDb(docId) {
+  const db = await openDocFilesDb();
+  if (!db || !docId) return;
+  try {
+    const tx = db.transaction(DOC_DB_STORE, "readwrite");
+    tx.objectStore(DOC_DB_STORE).delete(docId);
+  } catch (err) {}
+}
+
+function dataUrlToBlob(dataUrl) {
+  const parts = String(dataUrl || "").split(",");
+  if (parts.length < 2) return null;
+  const mimeMatch = parts[0].match(/:(.*?);/);
+  const mime = mimeMatch ? mimeMatch[1] : "application/octet-stream";
+  const binary = atob(parts[1]);
+  const len = binary.length;
+  const arr = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    arr[i] = binary.charCodeAt(i);
+  }
+  return new Blob([arr], { type: mime });
+}
+
+function openBlobOrUrlInNewTab(blobOrUrl, fileName) {
+  let objectUrl = "";
+  let createdTempUrl = false;
+
+  if (blobOrUrl instanceof Blob) {
+    objectUrl = URL.createObjectURL(blobOrUrl);
+    createdTempUrl = true;
+  } else if (typeof blobOrUrl === "string" && blobOrUrl.trim()) {
+    if (/^data:/i.test(blobOrUrl)) {
+      const b = dataUrlToBlob(blobOrUrl);
+      if (b) {
+        objectUrl = URL.createObjectURL(b);
+        createdTempUrl = true;
+      } else {
+        objectUrl = blobOrUrl;
+      }
+    } else {
+      objectUrl = blobOrUrl.trim();
+    }
+  }
+
+  if (!objectUrl) return false;
+
+  const win = window.open(objectUrl, "_blank", "noopener,noreferrer");
+  if (!win && createdTempUrl) {
+    const a = document.createElement("a");
+    a.href = objectUrl;
+    a.download = fileName || "document";
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }
+
+  if (createdTempUrl) {
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+  }
+  return true;
+}
+
+// 共有URL経由などで端末にファイル本体がない場合、その場でファイル選択→保存→即起動
+function promptAndBindFileForDoc(item) {
+  return new Promise((resolve) => {
+    const picker = document.createElement("input");
+    picker.type = "file";
+    picker.className = "hidden";
+    if (item.fileName && item.fileName.includes(".")) {
+      const ext = "." + item.fileName.split(".").pop();
+      picker.accept = ext;
+    }
+
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      if (picker.parentNode) picker.parentNode.removeChild(picker);
+      resolve(result);
+    };
+
+    picker.addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) {
+        finish(false);
+        return;
+      }
+      await saveDocBinaryToDb(item.id, file, file.name);
+      item.fileName = file.name;
+      item.hasStoredFile = true;
+      persistData();
+      renderDocs();
+      openBlobOrUrlInNewTab(file, file.name);
+      showToast(`「${file.name}」をこのPCに紐づけて開きました`, "✅");
+      finish(true);
+    });
+
+    window.addEventListener("focus", () => {
+      setTimeout(() => {
+        if (!settled && (!picker.files || picker.files.length === 0)) {
+          finish(false);
+        }
+      }, 400);
+    }, { once: true });
+
+    document.body.appendChild(picker);
+    showToast(`「${item.fileName || item.title}」のファイルを選んでください（一度選ぶと次回から即開きます）`, "📂");
+    picker.click();
+  });
+}
+
+async function openDocItem(id) {
+  const item = docsList.find(d => d.id === id);
+  if (!item) {
+    showToast("対象の資料が見つかりませんでした", "⚠️");
+    return;
+  }
+
+  const rawPath = String(item.path || "").trim();
+
+  // 1. 共有URLや直接リンク（http:// / https:// / file://）はどの端末でも即起動
+  if (/^(https?:\/\/|file:\/\/)/i.test(rawPath)) {
+    window.open(rawPath, "_blank", "noopener,noreferrer");
+    showToast(`「${item.title}」を開きました`);
+    return;
+  }
+
+  // 2. IndexedDB に保存されたファイル（容量制限なし）があれば即起動
+  const dbRecord = await loadDocBinaryFromDb(item.id);
+  if (dbRecord && (dbRecord.blob || dbRecord.dataUrl)) {
+    const target = dbRecord.blob || dbRecord.dataUrl;
+    if (openBlobOrUrlInNewTab(target, dbRecord.fileName || item.fileName || item.title)) {
+      showToast(`「${dbRecord.fileName || item.fileName || item.title}」を開きました`);
+      return;
+    }
+  }
+
+  // 3. メモリ／localStorage に fileDataUrl がある場合も即起動
+  if (item.fileDataUrl) {
+    if (openBlobOrUrlInNewTab(item.fileDataUrl, item.fileName || item.title)) {
+      showToast(`「${item.fileName || item.title}」を開きました`);
+      return;
+    }
+  }
+
+  // 4. PCローカルパスが入っている場合はコピーしつつ、ファイル選択も案内
+  if (/^[a-zA-Z]:\\|^\\\\|^\/(Users|home|Volumes|mnt)\//i.test(rawPath)) {
+    copyTextFallback(
+      rawPath,
+      `📋 ローカルパスをコピーしました：「${rawPath}」`
+    );
+  }
+
+  // 5. 共有URLを踏んだ別端末などで本体が未保存の場合：その場でファイル選択→紐づけ→即起動
+  const bound = await promptAndBindFileForDoc(item);
+  if (!bound && !rawPath) {
+    showToast("開くファイルが選択されませんでした", "⚠️");
+  }
+}
+
 function handleDocFileSelect(event) {
   const file = event.target.files && event.target.files[0];
   if (!file) return;
@@ -716,26 +972,27 @@ function handleDocFileSelect(event) {
   }
   pathInput.value = file.name;
 
-  if (file.size > 3.5 * 1024 * 1024) {
-    tempDocFileData = null;
-    badge.textContent = `⚠️ 3.5MB超のためファイル名のみ設定（大きいファイルはGoogleドライブURLやフルパス推奨）`;
-    badge.classList.remove("hidden");
-    return;
-  }
-
-  const reader = new FileReader();
-  reader.onload = function (e) {
-    tempDocFileData = {
-      fileName: file.name,
-      fileDataUrl: e.target.result
-    };
-    badge.textContent = `✅ 「${file.name}」の資料リンクをセットしました`;
-    badge.classList.remove("hidden");
+  const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+  tempDocFileData = {
+    fileName: file.name,
+    fileBlob: file,
+    fileDataUrl: null
   };
-  reader.readAsDataURL(file);
+  badge.textContent = `✅ 「${file.name}」（${sizeMb}MB・容量制限なし）をセットしました`;
+  badge.classList.remove("hidden");
+
+  if (file.size <= 5 * 1024 * 1024) {
+    const reader = new FileReader();
+    reader.onload = function (e) {
+      if (tempDocFileData && tempDocFileData.fileName === file.name) {
+        tempDocFileData.fileDataUrl = e.target.result;
+      }
+    };
+    reader.readAsDataURL(file);
+  }
 }
 
-function openDocModal(editId = null) {
+async function openDocModal(editId = null) {
   const modal = document.getElementById("docModal");
   const badge = document.getElementById("docSelectedFileBadge");
   document.getElementById("docEditId").value = editId || "";
@@ -752,8 +1009,22 @@ function openDocModal(editId = null) {
     document.getElementById("docPathInput").value = item.path;
     document.getElementById("docMemoInput").value = item.memo || "";
     document.getElementById("docFavInput").checked = Boolean(item.fav);
-    if (item.fileDataUrl) {
-      tempDocFileData = { fileName: item.fileName, fileDataUrl: item.fileDataUrl };
+
+    const dbRecord = await loadDocBinaryFromDb(item.id);
+    if (dbRecord && (dbRecord.blob || dbRecord.dataUrl)) {
+      tempDocFileData = {
+        fileName: dbRecord.fileName || item.fileName,
+        fileBlob: dbRecord.blob || null,
+        fileDataUrl: dbRecord.dataUrl || item.fileDataUrl || null
+      };
+      badge.textContent = `✅ 保存済ファイルあり：${tempDocFileData.fileName}`;
+      badge.classList.remove("hidden");
+    } else if (item.fileDataUrl) {
+      tempDocFileData = {
+        fileName: item.fileName,
+        fileBlob: null,
+        fileDataUrl: item.fileDataUrl
+      };
       badge.textContent = `✅ 本体リンク済：${item.fileName}`;
       badge.classList.remove("hidden");
     } else {
@@ -771,11 +1042,27 @@ function closeDocModal() {
   document.getElementById("docModal").classList.add("hidden");
 }
 
-function saveDocForm(e) {
+async function saveDocForm(e) {
   e.preventDefault();
   const editId = document.getElementById("docEditId").value;
+  const docId = editId || "doc_" + Date.now();
+
+  let savedToDb = false;
+  if (tempDocFileData && (tempDocFileData.fileBlob || tempDocFileData.fileDataUrl)) {
+    savedToDb = await saveDocBinaryToDb(
+      docId,
+      tempDocFileData.fileBlob || tempDocFileData.fileDataUrl,
+      tempDocFileData.fileName
+    );
+  }
+
+  const inlineDataUrl =
+    !savedToDb && tempDocFileData && tempDocFileData.fileDataUrl
+      ? tempDocFileData.fileDataUrl
+      : null;
+
   const payload = {
-    id: editId || "doc_" + Date.now(),
+    id: docId,
     title: document.getElementById("docTitleInput").value.trim(),
     category: document.getElementById("docCategoryInput").value,
     grade: document.getElementById("docGradeInput").value,
@@ -783,7 +1070,8 @@ function saveDocForm(e) {
     memo: document.getElementById("docMemoInput").value.trim(),
     fav: document.getElementById("docFavInput").checked,
     fileName: tempDocFileData ? tempDocFileData.fileName : null,
-    fileDataUrl: tempDocFileData ? tempDocFileData.fileDataUrl : null,
+    fileDataUrl: inlineDataUrl,
+    hasStoredFile: Boolean(savedToDb || inlineDataUrl),
     updatedAt: new Date().toISOString()
   };
 
@@ -802,6 +1090,7 @@ function saveDocForm(e) {
 
 function deleteDoc(id) {
   docsList = docsList.filter(d => d.id !== id);
+  deleteDocBinaryFromDb(id);
   persistData();
   renderDocs();
   showToast("資料を一覧から削除しました", "🗑️");
