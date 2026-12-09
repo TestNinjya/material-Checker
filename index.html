@@ -1243,6 +1243,91 @@ function initCustomLocationUI() {
 }
 
 // =========================================================================
+// ユーザー操作（クリック・ファイル選択・D&D）トリガーのJSON読込ボタン
+// =========================================================================
+function applyImportedJsonText(rawText) {
+  try {
+    const parsed = JSON.parse(rawText);
+    if (Array.isArray(parsed.docs)) docsList = parsed.docs;
+    if (Array.isArray(parsed.qrItems)) qrItemsList = parsed.qrItems;
+    if (Array.isArray(parsed.customLocations)) {
+      customLocationsList = parsed.customLocations;
+      saveCustomLocations();
+      renderLocationSelects();
+    }
+    persistData();
+    renderDocs();
+    renderQrItems();
+    showToast("共有JSONを読み込み・反映しました", "📥");
+  } catch (err) {
+    showToast("JSONファイルの読み込みに失敗しました", "⚠️");
+  }
+}
+
+function readJsonFileWithUserTrigger(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = function (e) {
+    applyImportedJsonText(e.target.result);
+  };
+  reader.readAsText(file);
+}
+
+function initJsonLoadTriggerButton() {
+  if (document.getElementById("sharedJsonLoadBtn")) return;
+
+  // 隠しファイルピッカー（クリック時に開く）
+  const hiddenInput = document.createElement("input");
+  hiddenInput.type = "file";
+  hiddenInput.id = "sharedJsonFilePicker";
+  hiddenInput.accept = ".json,application/json";
+  hiddenInput.className = "hidden";
+  hiddenInput.addEventListener("change", (e) => {
+    const file = e.target.files && e.target.files[0];
+    readJsonFileWithUserTrigger(file);
+    e.target.value = "";
+  });
+  document.body.appendChild(hiddenInput);
+
+  // クリックボタン生成（ドラッグ＆ドロップも受け付ける）
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.id = "sharedJsonLoadBtn";
+  btn.textContent = "📥 共有JSONを読み込む";
+  btn.title = "クリックでファイル選択、またはJSONファイルをドラッグ＆ドロップして反映";
+  btn.className =
+    "bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-2 rounded-lg text-xs font-bold transition flex items-center gap-1 shadow-xs";
+
+  // ユーザー操作：クリックでファイル選択ダイアログを起動
+  btn.addEventListener("click", () => {
+    hiddenInput.click();
+  });
+
+  // ユーザー操作：ボタン上へのドラッグ＆ドロップで即読込
+  btn.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    btn.classList.add("ring-2", "ring-amber-300", "bg-indigo-500");
+  });
+  btn.addEventListener("dragleave", () => {
+    btn.classList.remove("ring-2", "ring-amber-300", "bg-indigo-500");
+  });
+  btn.addEventListener("drop", (e) => {
+    e.preventDefault();
+    btn.classList.remove("ring-2", "ring-amber-300", "bg-indigo-500");
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    readJsonFileWithUserTrigger(file);
+  });
+
+  // ヘッダー右側のバックアップ操作エリアに追加
+  const headerBackupArea = document.querySelector("header .flex.items-center.gap-2.text-xs");
+  if (headerBackupArea) {
+    headerBackupArea.appendChild(btn);
+  } else {
+    document.body.prepend(btn);
+  }
+}
+
+// =========================================================================
 // JSONバックアップ保存・復元
 // =========================================================================
 function exportAllData() {
@@ -1265,26 +1350,7 @@ function exportAllData() {
 function importAllData(event) {
   const file = event.target.files && event.target.files[0];
   if (!file) return;
-  const reader = new FileReader();
-  reader.onload = function (e) {
-    try {
-      const parsed = JSON.parse(e.target.result);
-      if (Array.isArray(parsed.docs)) docsList = parsed.docs;
-      if (Array.isArray(parsed.qrItems)) qrItemsList = parsed.qrItems;
-      if (Array.isArray(parsed.customLocations)) {
-        customLocationsList = parsed.customLocations;
-        saveCustomLocations();
-        renderLocationSelects();
-      }
-      persistData();
-      renderDocs();
-      renderQrItems();
-      showToast("バックアップデータを復元しました", "📂");
-    } catch (err) {
-      showToast("ファイルの読み込みに失敗しました", "⚠️");
-    }
-  };
-  reader.readAsText(file);
+  readJsonFileWithUserTrigger(file);
   event.target.value = "";
 }
 
@@ -1292,6 +1358,7 @@ function importAllData(event) {
 window.addEventListener("load", () => {
   loadAllData();
   initCustomLocationUI();
+  initJsonLoadTriggerButton();
   renderDocs();
   renderQrItems();
 });
