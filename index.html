@@ -38,7 +38,7 @@
 
       <div class="flex items-center gap-2 text-xs">
         <button type="button" onclick="exportAllData()" class="bg-slate-700 hover:bg-slate-600 text-white px-3 py-2 rounded-lg font-bold transition">
-          💾 JSON保存
+          💾 共有JSON保存
         </button>
         <label class="bg-slate-700 hover:bg-slate-600 text-white px-3 py-2 rounded-lg font-bold transition cursor-pointer">
           📂 JSON読込
@@ -68,7 +68,7 @@
           <div>
             <h2 class="text-base font-extrabold text-slate-900">📄 資料一覧（共有資料・手元資料）</h2>
             <p class="text-xs text-slate-500 mt-0.5">
-              共有URLは青の「開く」、PC手元資料は緑の「資料を開く」ボタンから開けます（大容量ファイル対応）。
+              共有URLは青の「開く」、手元資料は緑の「資料を開く」ボタンから開けます。手元資料は共有URL・共有JSONに含まれません。
             </p>
           </div>
           <button type="button" onclick="openDocModal()" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold px-4 py-2.5 rounded-xl shadow-xs transition">
@@ -80,10 +80,6 @@
           <input type="text" id="docSearchInput" oninput="renderDocs()" placeholder="キーワード検索（題名・パス・メモ）" class="md:col-span-2 px-3 py-2 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none" />
           <select id="docCategoryFilter" onchange="renderDocs()" class="px-3 py-2 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none">
             <option value="ALL">すべての区分</option>
-            <option value="授業・教材">授業・教材</option>
-            <option value="校務・会議">校務・会議</option>
-            <option value="共有ドライブ">共有ドライブ</option>
-            <option value="その他">その他</option>
           </select>
           <select id="docFavFilter" onchange="renderDocs()" class="px-3 py-2 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none">
             <option value="ALL">すべて（お気に入り含む）</option>
@@ -184,12 +180,7 @@
         <div class="grid grid-cols-2 gap-2.5">
           <div>
             <label class="block font-bold text-slate-700 mb-1">区分</label>
-            <select id="docCategoryInput" class="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none">
-              <option value="授業・教材">授業・教材</option>
-              <option value="校務・会議">校務・会議</option>
-              <option value="共有ドライブ">共有ドライブ</option>
-              <option value="その他">その他</option>
-            </select>
+            <select id="docCategoryInput" class="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none"></select>
           </div>
           <div>
             <label class="block font-bold text-slate-700 mb-1">対象・学年など</label>
@@ -204,7 +195,7 @@
 
         <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
           <div class="flex items-center justify-between gap-2">
-            <span class="font-bold text-slate-700">手元ファイルを選択（容量制限なし・IndexedDB保存）</span>
+            <span class="font-bold text-slate-700">手元ファイルを選択（自分専用・共有されません）</span>
             <label class="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold px-3 py-1.5 rounded-lg cursor-pointer transition">
               📁 ファイルを選ぶ
               <input type="file" id="docFilePicker" onchange="handleDocFileSelect(event)" class="hidden" />
@@ -315,9 +306,18 @@
 <script>
 const STORAGE_KEY_DOCS = "teacher_sys_docs_v1";
 const STORAGE_KEY_QR = "teacher_sys_qr_items_v1";
+const STORAGE_KEY_DOC_CATEGORIES = "teacher_sys_custom_doc_categories_v1";
+
+const DEFAULT_DOC_CATEGORIES = [
+  "授業・教材",
+  "校務・会議",
+  "共有ドライブ",
+  "その他"
+];
 
 let docsList = [];
 let qrItemsList = [];
+let customDocCategoriesList = [];
 let tempDocFileData = null;
 
 function escapeHtml(str) {
@@ -417,10 +417,123 @@ function persistData() {
 }
 
 // =========================================================================
-// ① 資料・共有リンク管理 ロジック
+// 区分の自由追記・保存
+// =========================================================================
+function loadCustomDocCategories() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY_DOC_CATEGORIES);
+    customDocCategoriesList = saved ? JSON.parse(saved) : [];
+  } catch (e) {
+    customDocCategoriesList = [];
+  }
+}
+
+function saveCustomDocCategories() {
+  try {
+    localStorage.setItem(STORAGE_KEY_DOC_CATEGORIES, JSON.stringify(customDocCategoriesList));
+  } catch (e) {
+    showToast("⚠️ 区分の保存に失敗しました", "⚠️");
+  }
+}
+
+function getAllDocCategories() {
+  const fromDocs = docsList
+    .map(d => String(d.category || "").trim())
+    .filter(Boolean);
+  const combined = [...DEFAULT_DOC_CATEGORIES, ...customDocCategoriesList, ...fromDocs];
+  return [...new Set(combined)];
+}
+
+function renderDocCategorySelects(preferredInputValue = null) {
+  const filterSel = document.getElementById("docCategoryFilter");
+  const inputSel = document.getElementById("docCategoryInput");
+  const allCats = getAllDocCategories();
+
+  if (filterSel) {
+    const prevFilter = filterSel.value;
+    filterSel.innerHTML =
+      `<option value="ALL">すべての区分</option>` +
+      allCats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+    if (prevFilter && (prevFilter === "ALL" || allCats.includes(prevFilter))) {
+      filterSel.value = prevFilter;
+    }
+  }
+
+  if (inputSel) {
+    const targetVal = preferredInputValue || inputSel.value || allCats[0] || "その他";
+    inputSel.innerHTML = allCats
+      .map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`)
+      .join("");
+    if (targetVal && allCats.includes(targetVal)) {
+      inputSel.value = targetVal;
+    }
+  }
+}
+
+function addCustomDocCategoryFromUI() {
+  const inputEl = document.getElementById("newCustomDocCategoryInput");
+  if (!inputEl) return;
+
+  const newCat = inputEl.value.trim();
+  if (!newCat) {
+    showToast("追加する区分を入力してください", "⚠️");
+    return;
+  }
+
+  const alreadyExists = getAllDocCategories().includes(newCat);
+  if (alreadyExists) {
+    renderDocCategorySelects(newCat);
+    inputEl.value = "";
+    showToast(`区分「${newCat}」を選択しました`);
+    return;
+  }
+
+  customDocCategoriesList.push(newCat);
+  saveCustomDocCategories();
+  renderDocCategorySelects(newCat);
+  inputEl.value = "";
+  showToast(`区分「${newCat}」を追加しました`);
+}
+
+function initCustomDocCategoryUI() {
+  loadCustomDocCategories();
+
+  const inputSel = document.getElementById("docCategoryInput");
+  if (inputSel && !document.getElementById("customDocCategoryBox")) {
+    const box = document.createElement("div");
+    box.id = "customDocCategoryBox";
+    box.className = "mt-2 flex gap-1.5";
+    box.innerHTML = `
+      <input
+        type="text"
+        id="newCustomDocCategoryInput"
+        placeholder="区分を追記（例：行事・学年通信）"
+        onkeydown="if(event.key==='Enter'){event.preventDefault();addCustomDocCategoryFromUI();}"
+        class="flex-1 px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
+      />
+      <button
+        type="button"
+        onclick="addCustomDocCategoryFromUI()"
+        class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-extrabold whitespace-nowrap transition"
+      >
+        ＋ 追記
+      </button>
+    `;
+    inputSel.insertAdjacentElement("afterend", box);
+  }
+
+  renderDocCategorySelects();
+}
+
+// =========================================================================
+// ① 資料・共有リンク管理 ロジック（手元資料は共有対象外）
 // =========================================================================
 function isSharedDocLink(pathStr) {
   return /^https?:\/\//i.test(String(pathStr || "").trim());
+}
+
+function getShareableDocsOnly() {
+  return docsList.filter(d => isSharedDocLink(d.path));
 }
 
 function getDocOpenButtonHtml(doc) {
@@ -464,6 +577,7 @@ function getFilteredDocs() {
 }
 
 function renderDocs() {
+  renderDocCategorySelects();
   const filtered = getFilteredDocs();
   const tbody = document.getElementById("docsTableBody");
   const emptyEl = document.getElementById("docsEmptyState");
@@ -480,7 +594,7 @@ function renderDocs() {
     const isShared = isSharedDocLink(doc.path);
     const kindBadge = isShared
       ? `<span class="inline-block bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-extrabold px-2 py-0.5 rounded-full">共有リンク</span>`
-      : `<span class="inline-block bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-extrabold px-2 py-0.5 rounded-full">手元資料</span>`;
+      : `<span class="inline-block bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-extrabold px-2 py-0.5 rounded-full">手元資料（非共有）</span>`;
 
     const targetLabel = doc.path || doc.fileName || "未設定";
 
@@ -520,7 +634,7 @@ function renderDocs() {
 }
 
 // =========================================================================
-// 大容量ファイル対応（IndexedDB 補助ストア：容量制限をなくす）
+// 大容量ファイル対応（IndexedDB 補助ストア：自分専用・共有対象外）
 // =========================================================================
 const DOC_DB_NAME = "teacher_sys_doc_files_db_v1";
 const DOC_DB_STORE = "files";
@@ -656,7 +770,6 @@ function triggerOpenUrlOrBlob(blobOrUrl, fileName) {
   return true;
 }
 
-// 共有URL経由などで端末にファイル本体がない場合、その場でファイル選択→保存→即起動
 function promptAndBindFileForDoc(item) {
   return new Promise((resolve) => {
     const picker = document.createElement("input");
@@ -687,7 +800,7 @@ function promptAndBindFileForDoc(item) {
       persistData();
       renderDocs();
       triggerOpenUrlOrBlob(file, file.name);
-      showToast(`「${file.name}」をこのPCに紐づけて開きました`, "✅");
+      showToast(`「${file.name}」をこのPCに紐づけて開きました（他者には共有されません）`, "✅");
       finish(true);
     });
 
@@ -700,7 +813,7 @@ function promptAndBindFileForDoc(item) {
     }, { once: true });
 
     document.body.appendChild(picker);
-    showToast(`「${item.fileName || item.title}」のファイルを選んでください（一度選ぶと次回から即開きます）`, "📂");
+    showToast(`「${item.fileName || item.title}」のファイルを選んでください（この端末のみ保存）`, "📂");
     picker.click();
   });
 }
@@ -714,14 +827,12 @@ async function openDocItem(id) {
 
   const rawPath = String(item.path || "").trim();
 
-  // 1. 共有URLや直接リンク（http:// / https:// / file://）は同期的に即起動
   if (/^(https?:\/\/|file:\/\/)/i.test(rawPath)) {
     triggerOpenUrlOrBlob(rawPath, item.fileName || item.title);
     showToast(`「${item.title}」を開きました`);
     return;
   }
 
-  // 2. 今回セッションで選択済みの Blob / dataUrl があれば同期的に即起動
   if (typeof tempDocFileData !== "undefined" && tempDocFileData && document.getElementById("docEditId")?.value === id) {
     const immediateSrc = tempDocFileData.fileBlob || tempDocFileData.fileDataUrl;
     if (immediateSrc && triggerOpenUrlOrBlob(immediateSrc, tempDocFileData.fileName || item.fileName || item.title)) {
@@ -730,7 +841,6 @@ async function openDocItem(id) {
     }
   }
 
-  // 3. item 側に fileDataUrl があれば同期的に即起動
   if (item.fileDataUrl) {
     if (triggerOpenUrlOrBlob(item.fileDataUrl, item.fileName || item.title)) {
       showToast(`「${item.fileName || item.title}」を開きました`);
@@ -738,7 +848,6 @@ async function openDocItem(id) {
     }
   }
 
-  // 4. IndexedDB に保存されたファイル（容量制限なし）があれば起動
   const dbRecord = await loadDocBinaryFromDb(item.id);
   if (dbRecord && (dbRecord.blob || dbRecord.dataUrl)) {
     const target = dbRecord.blob || dbRecord.dataUrl;
@@ -748,7 +857,6 @@ async function openDocItem(id) {
     }
   }
 
-  // 5. PCローカルパスが入っている場合はコピー
   if (/^[a-zA-Z]:\\|^\\\\|^\/(Users|home|Volumes|mnt)\//i.test(rawPath)) {
     copyTextFallback(
       rawPath,
@@ -756,7 +864,6 @@ async function openDocItem(id) {
     );
   }
 
-  // 6. 共有URLを踏んだ別端末などで本体が未保存の場合：その場でファイル選択→紐づけ→即起動
   const bound = await promptAndBindFileForDoc(item);
   if (!bound && !rawPath) {
     showToast("開くファイルが選択されませんでした", "⚠️");
@@ -782,7 +889,7 @@ function handleDocFileSelect(event) {
     fileBlob: file,
     fileDataUrl: null
   };
-  badge.textContent = `✅ 「${file.name}」（${sizeMb}MB・容量制限なし）をセットしました`;
+  badge.textContent = `✅ 「${file.name}」（${sizeMb}MB・手元専用／非共有）をセットしました`;
   badge.classList.remove("hidden");
 
   if (file.size <= 5 * 1024 * 1024) {
@@ -801,14 +908,17 @@ async function openDocModal(editId = null) {
   const badge = document.getElementById("docSelectedFileBadge");
   document.getElementById("docEditId").value = editId || "";
   document.getElementById("docFilePicker").value = "";
+  const newCatInput = document.getElementById("newCustomDocCategoryInput");
+  if (newCatInput) newCatInput.value = "";
   tempDocFileData = null;
 
   if (editId) {
     const item = docsList.find(d => d.id === editId);
     if (!item) return;
+    renderDocCategorySelects(item.category || "その他");
     document.getElementById("docModalTitle").textContent = "資料の編集";
     document.getElementById("docTitleInput").value = item.title;
-    document.getElementById("docCategoryInput").value = item.category;
+    document.getElementById("docCategoryInput").value = item.category || "その他";
     document.getElementById("docGradeInput").value = item.grade;
     document.getElementById("docPathInput").value = item.path;
     document.getElementById("docMemoInput").value = item.memo || "";
@@ -821,7 +931,7 @@ async function openDocModal(editId = null) {
         fileBlob: dbRecord.blob || null,
         fileDataUrl: dbRecord.dataUrl || item.fileDataUrl || null
       };
-      badge.textContent = `✅ 保存済ファイルあり：${tempDocFileData.fileName}`;
+      badge.textContent = `✅ 手元保存済ファイルあり（非共有）：${tempDocFileData.fileName}`;
       badge.classList.remove("hidden");
     } else if (item.fileDataUrl) {
       tempDocFileData = {
@@ -829,14 +939,16 @@ async function openDocModal(editId = null) {
         fileBlob: null,
         fileDataUrl: item.fileDataUrl
       };
-      badge.textContent = `✅ 本体リンク済：${item.fileName}`;
+      badge.textContent = `✅ 手元リンク済（非共有）：${item.fileName}`;
       badge.classList.remove("hidden");
     } else {
       badge.classList.add("hidden");
     }
   } else {
+    renderDocCategorySelects(DEFAULT_DOC_CATEGORIES[0]);
     document.getElementById("docModalTitle").textContent = "資料の新規登録";
     document.getElementById("docForm").reset();
+    document.getElementById("docCategoryInput").value = DEFAULT_DOC_CATEGORIES[0];
     badge.classList.add("hidden");
   }
   modal.classList.remove("hidden");
@@ -850,6 +962,12 @@ async function saveDocForm(e) {
   e.preventDefault();
   const editId = document.getElementById("docEditId").value;
   const docId = editId || "doc_" + Date.now();
+  const chosenCat = document.getElementById("docCategoryInput").value.trim() || "その他";
+
+  if (!DEFAULT_DOC_CATEGORIES.includes(chosenCat) && !customDocCategoriesList.includes(chosenCat)) {
+    customDocCategoriesList.push(chosenCat);
+    saveCustomDocCategories();
+  }
 
   let savedToDb = false;
   if (tempDocFileData && (tempDocFileData.fileBlob || tempDocFileData.fileDataUrl)) {
@@ -868,7 +986,7 @@ async function saveDocForm(e) {
   const payload = {
     id: docId,
     title: document.getElementById("docTitleInput").value.trim(),
-    category: document.getElementById("docCategoryInput").value,
+    category: chosenCat,
     grade: document.getElementById("docGradeInput").value,
     path: document.getElementById("docPathInput").value.trim(),
     memo: document.getElementById("docMemoInput").value.trim(),
@@ -949,7 +1067,6 @@ function renderQrItems() {
               <span class="inline-block text-xs font-extrabold px-2.5 py-0.5 rounded-full border ml-1 ${badgeClass}">${escapeHtml(item.status)}</span>
               <h3 class="font-extrabold text-slate-900 text-base mt-1.5 leading-snug">${escapeHtml(item.name)}</h3>
             </div>
-            <!-- QR描画ターゲット -->
             <div id="qr_box_${item.id}" class="qr-container w-20 h-20 shrink-0 bg-white p-1 border border-slate-200 rounded-lg"></div>
           </div>
 
@@ -1339,7 +1456,7 @@ function initCustomLocationUI() {
 }
 
 // =========================================================================
-// 削除反映優先＋共有シート導線＋URL未踏注意表示
+// 共有反映（手元資料は維持しつつ、共有リンク・備品QR・保管場所を更新）
 // =========================================================================
 const STORAGE_KEY_SHEET_URL = "teacher_sys_shared_sheet_url_v1";
 
@@ -1373,19 +1490,32 @@ function openSharedSheet() {
   window.open(trimmed, "_blank", "noopener,noreferrer");
 }
 
-function applyOverwritePayload(parsed) {
+function applySharedPayload(parsed) {
   if (!parsed || typeof parsed !== "object") return false;
+
   if (Array.isArray(parsed.docs)) {
-    docsList = parsed.docs;
+    const myPrivateDocs = docsList.filter(d => !isSharedDocLink(d.path));
+    const incomingSharedDocs = parsed.docs
+      .filter(d => isSharedDocLink(d && d.path))
+      .map(d => {
+        const copy = { ...d };
+        delete copy.fileDataUrl;
+        copy.hasStoredFile = false;
+        return copy;
+      });
+    docsList = [...incomingSharedDocs, ...myPrivateDocs];
   }
+
   if (Array.isArray(parsed.qrItems)) {
     qrItemsList = parsed.qrItems;
   }
+
   if (Array.isArray(parsed.customLocations)) {
     customLocationsList = parsed.customLocations;
     saveCustomLocations();
     renderLocationSelects();
   }
+
   persistData();
   renderDocs();
   renderQrItems();
@@ -1398,8 +1528,8 @@ function readJsonFileAndOverwrite(file) {
   reader.onload = function (e) {
     try {
       const parsed = JSON.parse(e.target.result);
-      if (applyOverwritePayload(parsed)) {
-        showToast(`「${file.name}」の最新データで反映しました（削除も反映）`, "✅");
+      if (applySharedPayload(parsed)) {
+        showToast(`「${file.name}」の共有データを反映しました（手元資料は維持）`, "✅");
       }
     } catch (err) {
       showToast("JSONファイルを読み込めませんでした", "⚠️");
@@ -1428,25 +1558,30 @@ function decodeShareDataFromHash(hashStr) {
   return JSON.parse(json);
 }
 
-function copyShareUrlToClipboard() {
-  const lightDocs = docsList.map(d => {
+function buildShareablePayload() {
+  const sharedDocsOnly = getShareableDocsOnly().map(d => {
     const copy = { ...d };
     delete copy.fileDataUrl;
+    copy.hasStoredFile = false;
     return copy;
   });
-  const payload = {
+  return {
     updatedAt: new Date().toISOString(),
-    docs: lightDocs,
+    docs: sharedDocsOnly,
     qrItems: qrItemsList,
     customLocations: customLocationsList
   };
+}
+
+function copyShareUrlToClipboard() {
+  const payload = buildShareablePayload();
   try {
     const encoded = encodeShareDataToHash(payload);
     const baseUrl = window.location.href.split("#")[0];
     const shareUrl = `${baseUrl}#share=${encoded}`;
     copyTextFallback(
       shareUrl,
-      "🔗 共有URLをコピーしました！共有シートに貼ってください"
+      "🔗 共有URLをコピーしました（手元資料は含まれません）"
     );
   } catch (e) {
     showToast("共有URLの作成に失敗しました", "⚠️");
@@ -1459,9 +1594,9 @@ function checkAndApplyFromInitialHash() {
   try {
     const encoded = hash.slice("#share=".length);
     const parsed = decodeShareDataFromHash(encoded);
-    if (applyOverwritePayload(parsed)) {
+    if (applySharedPayload(parsed)) {
       history.replaceState(null, "", window.location.pathname + window.location.search);
-      showToast("共有URLの最新状態を反映しました", "🎉");
+      showToast("共有URLの最新状態を反映しました（手元資料は維持）", "🎉");
       return true;
     }
   } catch (e) {
@@ -1480,7 +1615,7 @@ function renderDirectOpenNoticeIfNeeded(loadedFromShareHash) {
     "bg-amber-50 border-b border-amber-200 text-amber-950 px-4 py-2 text-xs flex flex-wrap items-center justify-between gap-2 no-print";
   banner.innerHTML = `
     <div class="font-bold">
-      ⚠️ 共有URLを踏まずに開いています。編集・削除の前に、共有シートの最新共有URLから開いたか確認してください。
+      ⚠️ 共有URLを踏まずに開いています。共有データの編集・削除の前に、共有シートの最新共有URLから開いたか確認してください（手元資料はこの端末専用です）。
     </div>
     <button
       type="button"
@@ -1518,7 +1653,7 @@ function setupShareAndDropOverwrite() {
       shareBtn.onclick = copyShareUrlToClipboard;
       shareBtn.className =
         "bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-2 rounded-lg font-extrabold transition flex items-center gap-1 shadow-xs";
-      shareBtn.title = "現在の状態を共有URLとしてコピー（スプレッドシート貼り付け用）";
+      shareBtn.title = "共有データを共有URLとしてコピー（手元資料は除外）";
       shareBtn.textContent = "🔗 共有URLをコピー";
       headerBackupArea.insertBefore(shareBtn, document.getElementById("openSharedSheetBtn").nextSibling);
     }
@@ -1532,8 +1667,8 @@ function setupShareAndDropOverwrite() {
     overlay.innerHTML = `
       <div class="border-4 border-dashed border-white rounded-3xl p-8 text-center text-white max-w-md">
         <div class="text-4xl mb-2">📥</div>
-        <div class="text-lg font-extrabold">ドロップするとそのデータで反映します</div>
-        <div class="text-xs text-slate-200 mt-1">JSONファイルを画面に離してください（削除も反映）</div>
+        <div class="text-lg font-extrabold">ドロップすると共有データを反映します</div>
+        <div class="text-xs text-slate-200 mt-1">JSONファイルを画面に離してください（手元資料は維持）</div>
       </div>
     `;
     document.body.appendChild(overlay);
@@ -1568,18 +1703,16 @@ function setupShareAndDropOverwrite() {
 function exportAllData() {
   const bundle = {
     exportedAt: new Date().toISOString(),
-    docs: docsList,
-    qrItems: qrItemsList,
-    customLocations: customLocationsList
+    ...buildShareablePayload()
   };
   const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `teacher_management_backup_${new Date().toISOString().slice(0, 10)}.json`;
+  a.download = `teacher_shared_data_${new Date().toISOString().slice(0, 10)}.json`;
   a.click();
   URL.revokeObjectURL(url);
-  showToast("全データを保存しました", "💾");
+  showToast("共有データを保存しました（手元資料は含みません）", "💾");
 }
 
 function importAllData(event) {
@@ -1592,6 +1725,7 @@ function importAllData(event) {
 // 初期化
 window.addEventListener("load", () => {
   loadAllData();
+  initCustomDocCategoryUI();
   initCustomLocationUI();
   setupShareAndDropOverwrite();
   renderDocs();
