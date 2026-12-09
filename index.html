@@ -1,0 +1,1172 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>先生のための資料＆職員室備品QR一元管理システム</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+JP:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+  body {
+    font-family: 'Inter', 'Noto Sans JP', sans-serif;
+    background-color: #f8fafc;
+    color: #0f172a;
+  }
+  /* QRコード生成領域のスタイル調整 */
+  .qr-container img, .qr-container canvas {
+    margin: 0 auto;
+    display: block;
+  }
+  /* 印刷用スタイル：QRコードラベルシートだけを綺麗に印刷 */
+  @media print {
+    body * {
+      visibility: hidden;
+    }
+    #printLabelArea, #printLabelArea * {
+      visibility: visible;
+    }
+    #printLabelArea {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 100%;
+      background: white;
+      padding: 10mm;
+      display: grid !important;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8mm;
+    }
+    .no-print {
+      display: none !important;
+    }
+  }
+</style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+<!-- ヘッダー -->
+<header class="bg-slate-900 text-white shadow-md sticky top-0 z-30 no-print">
+  <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-3">
+      <div class="bg-blue-600 p-2 rounded-lg">
+        <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"></path>
+        </svg>
+      </div>
+      <div>
+        <h1 class="text-lg md:text-xl font-extrabold tracking-tight">先生のための資料＆職員室備品QR管理システム</h1>
+        <p class="text-xs text-slate-300">PC内データ高速検索 ＋ 職員室モノ・ファイルQRラベル管理</p>
+      </div>
+    </div>
+
+    <!-- タブ切り替えボタン -->
+    <nav class="flex bg-slate-800 p-1 rounded-xl border border-slate-700">
+      <button id="tabBtnDocs" onclick="switchTab('docs')" class="px-4 py-2 rounded-lg text-sm font-bold transition bg-blue-600 text-white shadow">
+        📁 ① PC資料一元管理表
+      </button>
+      <button id="tabBtnQr" onclick="switchTab('qr')" class="px-4 py-2 rounded-lg text-sm font-bold transition text-slate-300 hover:text-white">
+        📱 ② 職員室備品・QR管理
+      </button>
+    </nav>
+
+    <!-- データバックアップ操作 -->
+    <div class="flex items-center gap-2 text-xs">
+      <button onclick="exportAllData()" class="bg-slate-700 hover:bg-slate-600 text-white px-3 py-2 rounded-lg font-semibold transition flex items-center gap-1" title="データをファイルに保存">
+        💾 バックアップ保存
+      </button>
+      <label class="bg-slate-700 hover:bg-slate-600 text-white px-3 py-2 rounded-lg font-semibold transition cursor-pointer flex items-center gap-1" title="保存したファイルを読み込み">
+        📂 復元
+        <input type="file" accept=".json" class="hidden" onchange="importAllData(event)" />
+      </label>
+    </div>
+  </div>
+</header>
+
+<!-- 通知トースト -->
+<div id="toastBanner" class="fixed bottom-5 right-5 z-50 hidden bg-slate-900 text-white px-5 py-3 rounded-xl shadow-xl border border-slate-700 text-sm font-bold flex items-center gap-2 transition-all">
+  <span id="toastIcon">✅</span>
+  <span id="toastText">メッセージをここに表示</span>
+</div>
+
+<!-- =====================================================================
+     セクション1：先生のパソコン内資料 一元管理表
+     ===================================================================== -->
+<main id="sectionDocs" class="max-w-7xl w-full mx-auto px-4 py-6 flex-1 no-print">
+  <!-- 上部コントロール＆統計 -->
+  <div class="grid grid-cols-1 lg:grid-cols-4 gap-4 mb-6">
+    <div class="lg:col-span-3 bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-col gap-3">
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="relative flex-1 min-w-[220px]">
+          <span class="absolute inset-y-0 left-3 flex items-center text-slate-400">🔍</span>
+          <input type="text" id="docSearchInput" oninput="renderDocs()" placeholder="資料名・キーワード・教科・タグで瞬時に検索..." class="w-full pl-9 pr-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <select id="docCategoryFilter" onchange="renderDocs()" class="px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-bold text-slate-700">
+          <option value="ALL">すべての分類</option>
+          <option value="授業・教材">📚 授業・教材</option>
+          <option value="学級経営・おたより">🏫 学級経営・おたより</option>
+          <option value="校務分掌・会議">📋 校務分掌・会議</option>
+          <option value="行事・特別活動">🎌 行事・特別活動</option>
+          <option value="成績・評価・名簿">📊 成績・評価・名簿</option>
+          <option value="その他">🗂️ その他</option>
+        </select>
+        <select id="docGradeFilter" onchange="renderDocs()" class="px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-bold text-slate-700">
+          <option value="ALL">全学年・共通</option>
+          <option value="1年">1年</option>
+          <option value="2年">2年</option>
+          <option value="3年">3年</option>
+          <option value="4年">4年</option>
+          <option value="5年">5年</option>
+          <option value="6年">6年</option>
+          <option value="共通">共通・全校</option>
+        </select>
+        <button onclick="toggleFavOnly()" id="btnFavFilter" class="px-3 py-2.5 bg-slate-100 hover:bg-amber-50 border border-slate-300 rounded-xl text-sm font-bold text-slate-700 transition">
+          ⭐ よく使うのみ
+        </button>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+        <span>💡 <strong>パッと取り出すコツ：</strong>PC内の資料ファイルそのものを選択して登録すると、ワンクリックで直接資料を開けます。</span>
+        <span id="docCountBadge" class="font-bold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-full">0件表示中</span>
+      </div>
+    </div>
+
+    <!-- 新規資料登録ボタンカード -->
+    <div class="bg-gradient-to-br from-blue-600 to-indigo-700 text-white p-4 rounded-2xl shadow-sm flex flex-col justify-between">
+      <div>
+        <div class="text-xs font-bold uppercase tracking-wider text-blue-200">PC資料登録</div>
+        <div class="text-base font-extrabold mt-0.5">新しい資料・フォルダを追加</div>
+      </div>
+      <button onclick="openDocModal()" class="mt-3 w-full bg-white text-blue-700 hover:bg-blue-50 font-extrabold py-2.5 px-4 rounded-xl shadow transition text-sm">
+        ＋ 資料を登録する
+      </button>
+    </div>
+  </div>
+
+  <!-- 資料一覧テーブル -->
+  <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead>
+          <tr class="bg-slate-100 border-b border-slate-200 text-xs font-extrabold text-slate-600 uppercase">
+            <th class="py-3 px-4 w-10 text-center">重要</th>
+            <th class="py-3 px-4">資料タイトル・メモ</th>
+            <th class="py-3 px-4">分類 / 学年</th>
+            <th class="py-3 px-4">格納場所（PCパス / クラウドURL）</th>
+            <th class="py-3 px-4 text-right">ワンクリック操作</th>
+          </tr>
+        </thead>
+        <tbody id="docTableBody" class="divide-y divide-slate-100 text-sm">
+          <!-- JSで描画 -->
+        </tbody>
+      </table>
+    </div>
+    <div id="docEmptyState" class="hidden py-12 text-center text-slate-500">
+      <div class="text-3xl mb-2">📂</div>
+      <p class="font-bold">該当する資料が見つかりませんでした。</p>
+      <p class="text-xs mt-1">検索条件を変えるか、「＋ 資料を登録する」から追加してください。</p>
+    </div>
+  </div>
+</main>
+
+<!-- =====================================================================
+     セクション2：職員室内の備品・資料 QRコード管理システム
+     ===================================================================== -->
+<main id="sectionQr" class="max-w-7xl w-full mx-auto px-4 py-6 flex-1 hidden no-print">
+  <!-- 上部検索＆一括ラベル印刷バー -->
+  <div class="grid grid-cols-1 lg:grid-cols-4 gap-4 mb-6">
+    <div class="lg:col-span-3 bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-col gap-3">
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="relative flex-1 min-w-[220px]">
+          <span class="absolute inset-y-0 left-3 flex items-center text-slate-400">🔍</span>
+          <input type="text" id="qrSearchInput" oninput="renderQrItems()" placeholder="備品名・管理番号(QR-001)・保管棚・担当者で検索..." class="w-full pl-9 pr-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-teal-500" />
+        </div>
+        <select id="qrLocationFilter" onchange="renderQrItems()" class="px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-bold text-slate-700">
+          <option value="ALL">すべての保管場所</option>
+          <option value="職員室・中央棚">🗄️ 職員室・中央棚</option>
+          <option value="印刷室・教材室">🖨️ 印刷室・教材室</option>
+          <option value="理科室・特別教室">🔬 理科室・特別教室</option>
+          <option value="体育館・体育倉庫">🏀 体育館・体育倉庫</option>
+          <option value="放送室・ICT機器庫">💻 放送室・ICT機器庫</option>
+          <option value="書庫・キャビネット">📁 書庫・キャビネット</option>
+        </select>
+        <select id="qrStatusFilter" onchange="renderQrItems()" class="px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-bold text-slate-700">
+          <option value="ALL">すべての状態</option>
+          <option value="保管中">🟢 保管中（利用可）</option>
+          <option value="貸出中">🟠 貸出・持ち出し中</option>
+          <option value="点検・補充要">🔴 点検・補充が必要</option>
+        </select>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+        <span>📱 <strong>使い方：</strong>登録すると自動で専用QRコードを発行。ラベル印刷して箱やファイルに貼れば、スマホやタブレットで即座に中身と保管場所を確認できます。</span>
+        <div class="flex items-center gap-2">
+          <button onclick="openQrScannerModal()" class="bg-slate-800 hover:bg-slate-700 text-white px-3 py-1.5 rounded-lg font-bold transition">
+            📷 QRコード読み取り照会
+          </button>
+          <button onclick="printSelectedLabels()" class="bg-teal-600 hover:bg-teal-700 text-white px-3 py-1.5 rounded-lg font-bold transition">
+            🖨️ 表示中のQRラベルを一括印刷
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 新規備品・QR登録カード -->
+    <div class="bg-gradient-to-br from-teal-600 to-emerald-700 text-white p-4 rounded-2xl shadow-sm flex flex-col justify-between">
+      <div>
+        <div class="text-xs font-bold uppercase tracking-wider text-teal-100">備品・紙資料QR発行</div>
+        <div class="text-base font-extrabold mt-0.5">職員室のモノにQRを発行</div>
+      </div>
+      <button onclick="openQrModal()" class="mt-3 w-full bg-white text-teal-800 hover:bg-teal-50 font-extrabold py-2.5 px-4 rounded-xl shadow transition text-sm">
+        ＋ 備品・資料をQR登録
+      </button>
+    </div>
+  </div>
+
+  <!-- QR管理カードグリッド -->
+  <div id="qrCardsGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+    <!-- JSで描画 -->
+  </div>
+  <div id="qrEmptyState" class="hidden bg-white rounded-2xl border border-slate-200 py-12 text-center text-slate-500">
+    <div class="text-3xl mb-2">📱</div>
+    <p class="font-bold">該当する備品・資料が見つかりませんでした。</p>
+    <p class="text-xs mt-1">「＋ 備品・資料をQR登録」から新しいアイテムを登録してください。</p>
+  </div>
+</main>
+
+<!-- =====================================================================
+     モーダル1：PC資料 登録・編集モーダル
+     ===================================================================== -->
+<div id="docModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-40 hidden flex items-center justify-center p-4 no-print">
+  <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200">
+    <div class="flex justify-between items-center border-b border-slate-100 pb-3 mb-4">
+      <h2 id="docModalTitle" class="text-lg font-extrabold text-slate-900">PC資料の登録</h2>
+      <button onclick="closeDocModal()" class="text-slate-400 hover:text-slate-600 text-xl font-bold">&times;</button>
+    </div>
+    <form id="docForm" onsubmit="saveDocForm(event)" class="space-y-4">
+      <input type="hidden" id="docEditId" />
+      <div>
+        <label class="block text-xs font-extrabold text-slate-700 mb-1">資料タイトル <span class="text-red-500">*</span></label>
+        <input type="text" id="docTitleInput" required placeholder="例：令和8年度 運動会 全体計画案" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none" />
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-extrabold text-slate-700 mb-1">分類</label>
+          <select id="docCategoryInput" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-medium">
+            <option value="授業・教材">📚 授業・教材</option>
+            <option value="学級経営・おたより">🏫 学級経営・おたより</option>
+            <option value="校務分掌・会議">📋 校務分掌・会議</option>
+            <option value="行事・特別活動">🎌 行事・特別活動</option>
+            <option value="成績・評価・名簿">📊 成績・評価・名簿</option>
+            <option value="その他">🗂️ その他</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-extrabold text-slate-700 mb-1">対象学年</label>
+          <select id="docGradeInput" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-medium">
+            <option value="共通">共通・全校</option>
+            <option value="1年">1年</option>
+            <option value="2年">2年</option>
+            <option value="3年">3年</option>
+            <option value="4年">4年</option>
+            <option value="5年">5年</option>
+            <option value="6年">6年</option>
+          </select>
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs font-extrabold text-slate-700 mb-1">格納場所（PCフォルダパス / GoogleドライブURLなど） <span class="text-red-500">*</span></label>
+        <div class="flex gap-2 mb-1.5">
+          <label class="cursor-pointer bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-300 px-3 py-1.5 rounded-xl text-xs font-extrabold transition inline-flex items-center gap-1">
+            📄 PC内の資料ファイルを直接選択
+            <input type="file" id="docFilePicker" class="hidden" onchange="handleDocFileSelect(event)" />
+          </label>
+          <span id="docSelectedFileBadge" class="text-xs text-emerald-700 font-bold self-center hidden"></span>
+        </div>
+        <input type="text" id="docPathInput" required placeholder="例：C:\Users\Teacher\Documents\行事\運動会\計画.docx または https://..." class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-mono focus:ring-2 focus:ring-blue-500 focus:outline-none" />
+      </div>
+      <div>
+        <label class="block text-xs font-extrabold text-slate-700 mb-1">検索用キーワード・メモ</label>
+        <input type="text" id="docMemoInput" placeholder="例：体育主任 提出用 保護者案内プリント付き" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none" />
+      </div>
+      <div class="flex items-center gap-2">
+        <input type="checkbox" id="docFavInput" class="w-4 h-4 accent-blue-600 rounded" />
+        <label for="docFavInput" class="text-sm font-bold text-slate-700">⭐ 「よく使う資料」としてピン留めする</label>
+      </div>
+      <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
+        <button type="button" onclick="closeDocModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-600 hover:bg-slate-50">キャンセル</button>
+        <button type="submit" class="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-extrabold shadow">保存する</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- =====================================================================
+     モーダル2：職員室備品・資料 QR登録・編集モーダル
+     ===================================================================== -->
+<div id="qrModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-40 hidden flex items-center justify-center p-4 no-print">
+  <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200">
+    <div class="flex justify-between items-center border-b border-slate-100 pb-3 mb-4">
+      <h2 id="qrModalTitle" class="text-lg font-extrabold text-slate-900">職員室備品・資料のQR登録</h2>
+      <button onclick="closeQrModal()" class="text-slate-400 hover:text-slate-600 text-xl font-bold">&times;</button>
+    </div>
+    <form id="qrForm" onsubmit="saveQrForm(event)" class="space-y-4">
+      <input type="hidden" id="qrEditId" />
+      <div class="grid grid-cols-3 gap-3">
+        <div>
+          <label class="block text-xs font-extrabold text-slate-700 mb-1">管理番号</label>
+          <input type="text" id="qrCodeNumInput" required placeholder="QR-001" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-mono font-bold bg-slate-50" />
+        </div>
+        <div class="col-span-2">
+          <label class="block text-xs font-extrabold text-slate-700 mb-1">備品・紙ファイル名称 <span class="text-red-500">*</span></label>
+          <input type="text" id="qrNameInput" required placeholder="例：授業用ストップウォッチ（20個セット）" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none" />
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-extrabold text-slate-700 mb-1">保管場所（定位置）</label>
+          <select id="qrLocationInput" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-medium">
+            <option value="職員室・中央棚">🗄️ 職員室・中央棚</option>
+            <option value="印刷室・教材室">🖨️ 印刷室・教材室</option>
+            <option value="理科室・特別教室">🔬 理科室・特別教室</option>
+            <option value="体育館・体育倉庫">🏀 体育館・体育倉庫</option>
+            <option value="放送室・ICT機器庫">💻 放送室・ICT機器庫</option>
+            <option value="書庫・キャビネット">📁 書庫・キャビネット</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-extrabold text-slate-700 mb-1">現在の状態</label>
+          <select id="qrStatusInput" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-medium">
+            <option value="保管中">🟢 保管中（利用可）</option>
+            <option value="貸出中">🟠 貸出・持ち出し中</option>
+            <option value="点検・補充要">🔴 点検・補充が必要</option>
+          </select>
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-extrabold text-slate-700 mb-1">棚番号・段数など詳細</label>
+          <input type="text" id="qrShelfDetailInput" placeholder="例：スチール棚B 上から2段目" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-extrabold text-slate-700 mb-1">管理担当・現在の利用者</label>
+          <input type="text" id="qrOwnerInput" placeholder="例：体育部 / 3年1組 佐藤" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm" />
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs font-extrabold text-slate-700 mb-1">中身の内容物・注意事項</label>
+        <input type="text" id="qrMemoInput" placeholder="例：予備電池単4が2本同梱。使用後は電源OFF確認。" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm" />
+      </div>
+      <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
+        <button type="button" onclick="closeQrModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-600 hover:bg-slate-50">キャンセル</button>
+        <button type="submit" class="px-5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-extrabold shadow">QRコードを発行して保存</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- =====================================================================
+     モーダル3：QRコード読み取り・管理番号照会モーダル（貸出・返却ワンタッチ）
+     ===================================================================== -->
+<div id="qrScannerModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-40 hidden flex items-center justify-center p-4 no-print">
+  <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+    <div class="flex justify-between items-center border-b border-slate-100 pb-3 mb-4">
+      <h2 class="text-lg font-extrabold text-slate-900">📷 QRコード照会・貸出返却</h2>
+      <button onclick="closeQrScannerModal()" class="text-slate-400 hover:text-slate-600 text-xl font-bold">&times;</button>
+    </div>
+    <p class="text-xs text-slate-600 mb-3">
+      バーコードリーダーでQRを読み取るか、ラベルに記載された管理番号（例：<code class="bg-slate-100 px-1 rounded">QR-001</code>）を入力してください。
+    </p>
+    <div class="flex gap-2 mb-4">
+      <input type="text" id="qrLookupInput" placeholder="QR-001" onkeydown="if(event.key==='Enter') lookupQrCode()" class="flex-1 px-3 py-2.5 border border-slate-300 rounded-xl text-sm font-mono font-bold uppercase focus:ring-2 focus:ring-teal-500 focus:outline-none" />
+      <button onclick="lookupQrCode()" class="bg-teal-600 hover:bg-teal-700 text-white px-4 py-2.5 rounded-xl text-sm font-extrabold">照会</button>
+    </div>
+    <div id="qrLookupResult" class="bg-slate-50 border border-slate-200 rounded-xl p-4 text-sm hidden">
+      <!-- 照会結果表示エリア -->
+    </div>
+  </div>
+</div>
+
+<!-- 印刷専用ラベルシート領域（画面上は非表示、印刷時のみグリッド表示） -->
+<div id="printLabelArea" class="hidden"></div>
+
+<script>
+// =========================================================================
+// 初期サンプルデータ＆ストレージ管理
+// =========================================================================
+const STORAGE_KEY_DOCS = "teacher_sys_docs_v1";
+const STORAGE_KEY_QR   = "teacher_sys_qr_v1";
+
+const DEFAULT_DOCS = [
+  {
+    id: "doc_1",
+    title: "令和8年度 1学期 学級通信テンプレート集（Word）",
+    category: "学級経営・おたより",
+    grade: "共通",
+    path: "C:\\Users\\Teacher\\Documents\\学級経営\\学級通信_テンプレ.docx",
+    memo: "4月始業式・遠足・授業参観のイラスト枠あり",
+    fav: true,
+    updatedAt: "2026-12-01"
+  },
+  {
+    id: "doc_2",
+    title: "算数『立体と展開図』デジタル教材＆ワークシート",
+    category: "授業・教材",
+    grade: "4年",
+    path: "C:\\Users\\Teacher\\Documents\\授業教材\\算数\\立体展開図プリント.pdf",
+    memo: "直方体・立方体の展開図切り取り用紙付き",
+    fav: true,
+    updatedAt: "2026-12-05"
+  },
+  {
+    id: "doc_3",
+    title: "職員会議 提案書フォーマット＆年間行事予定表",
+    category: "校務分掌・会議",
+    grade: "共通",
+    path: "https://drive.google.com/drive/folders/school-staff-meeting",
+    memo: "教務主任提出用・毎月第2水曜締切",
+    fav: false,
+    updatedAt: "2026-11-28"
+  },
+  {
+    id: "doc_4",
+    title: "通知表 所見文例集（生活面・学習面・行事別）",
+    category: "成績・評価・名簿",
+    grade: "共通",
+    path: "D:\\校務データ\\成績処理\\所見文例マスター2026.xlsx",
+    memo: "観点別評価のコメント作成時に参照",
+    fav: true,
+    updatedAt: "2026-12-08"
+  }
+];
+
+const DEFAULT_QR_ITEMS = [
+  {
+    id: "qr_1",
+    codeNum: "QR-001",
+    name: "授業用デジタルタイマー＆ストップウォッチ（20個入）",
+    location: "職員室・中央棚",
+    shelfDetail: "中央スチール棚A 上から2段目・青いカゴ",
+    status: "保管中",
+    owner: "教務部",
+    memo: "グループ学習・体育計測用。予備電池単4が4本入っています。"
+  },
+  {
+    id: "qr_2",
+    codeNum: "QR-002",
+    name: "令和8年度 各種届出用紙・公文書ファイル（原本）",
+    location: "書庫・キャビネット",
+    shelfDetail: "職員室入口横 キャビネット1番 右列",
+    status: "保管中",
+    owner: "事務室・教頭",
+    memo: "出張届・休暇届・物品購入申請書の原本。持ち出し時はコピーをとること。"
+  },
+  {
+    id: "qr_3",
+    codeNum: "QR-003",
+    name: "タブレット書画カメラ＆HDMI変換アダプタセット",
+    location: "放送室・ICT機器庫",
+    shelfDetail: "充電保管庫の横 黒いハードケース",
+    status: "貸出中",
+    owner: "5年2組 田中先生",
+    memo: "電子黒板接続ケーブル一式入り。放課後までに返却。"
+  },
+  {
+    id: "qr_4",
+    codeNum: "QR-004",
+    name: "ラミネーター本体＆A4/A3フィルムストック箱",
+    location: "印刷室・教材室",
+    shelfDetail: "大型輪転機左側の作業台下",
+    status: "点検・補充要",
+    owner: "教材係",
+    memo: "A4フィルム残りわずか。来週補充予定。"
+  }
+];
+
+let docsList = [];
+let qrItemsList = [];
+let showFavOnly = false;
+let tempDocFileData = null;
+
+function loadAllData() {
+  try {
+    const savedDocs = localStorage.getItem(STORAGE_KEY_DOCS);
+    const savedQr = localStorage.getItem(STORAGE_KEY_QR);
+    docsList = savedDocs ? JSON.parse(savedDocs) : [...DEFAULT_DOCS];
+    qrItemsList = savedQr ? JSON.parse(savedQr) : [...DEFAULT_QR_ITEMS];
+  } catch (e) {
+    docsList = [...DEFAULT_DOCS];
+    qrItemsList = [...DEFAULT_QR_ITEMS];
+  }
+}
+
+function persistData() {
+  try {
+    localStorage.setItem(STORAGE_KEY_DOCS, JSON.stringify(docsList));
+    localStorage.setItem(STORAGE_KEY_QR, JSON.stringify(qrItemsList));
+  } catch (e) {
+    showToast("⚠️ ブラウザ保存領域がいっぱいです。バックアップ保存をご利用ください。");
+  }
+}
+
+function showToast(msg, icon = "✅") {
+  const banner = document.getElementById("toastBanner");
+  document.getElementById("toastIcon").textContent = icon;
+  document.getElementById("toastText").textContent = msg;
+  banner.classList.remove("hidden");
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => {
+    banner.classList.add("hidden");
+  }, 3200);
+}
+
+// =========================================================================
+// タブ切り替え
+// =========================================================================
+function switchTab(tab) {
+  const isDocs = tab === "docs";
+  document.getElementById("sectionDocs").classList.toggle("hidden", !isDocs);
+  document.getElementById("sectionQr").classList.toggle("hidden", isDocs);
+
+  const btnDocs = document.getElementById("tabBtnDocs");
+  const btnQr = document.getElementById("tabBtnQr");
+  if (isDocs) {
+    btnDocs.className = "px-4 py-2 rounded-lg text-sm font-bold transition bg-blue-600 text-white shadow";
+    btnQr.className = "px-4 py-2 rounded-lg text-sm font-bold transition text-slate-300 hover:text-white";
+    renderDocs();
+  } else {
+    btnQr.className = "px-4 py-2 rounded-lg text-sm font-bold transition bg-teal-600 text-white shadow";
+    btnDocs.className = "px-4 py-2 rounded-lg text-sm font-bold transition text-slate-300 hover:text-white";
+    renderQrItems();
+  }
+}
+
+function copyTextFallback(text, successMsg = "クリップボードにコピーしました") {
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    document.body.removeChild(ta);
+    showToast(successMsg, "📋");
+  } catch (err) {
+    showToast("コピーに失敗しました", "⚠️");
+  }
+}
+
+function toggleFavOnly() {
+  showFavOnly = !showFavOnly;
+  const btn = document.getElementById("btnFavFilter");
+  if (btn) {
+    btn.className = showFavOnly
+      ? "px-3 py-2.5 bg-amber-100 border border-amber-400 rounded-xl text-sm font-extrabold text-amber-900 transition"
+      : "px-3 py-2.5 bg-slate-100 hover:bg-amber-50 border border-slate-300 rounded-xl text-sm font-bold text-slate-700 transition";
+  }
+  renderDocs();
+}
+
+function toggleDocFav(docId) {
+  const doc = docsList.find(d => d.id === docId);
+  if (!doc) return;
+  doc.fav = !doc.fav;
+  persistData();
+  renderDocs();
+}
+
+function openOrCopyDocPath(docId) {
+  const doc = docsList.find(d => d.id === docId);
+  if (!doc) return;
+  const trimmed = (doc.path || "").trim();
+
+  // ファイルそのものが登録されている場合は直接別タブ／ダウンロードで開く
+  if (doc.fileDataUrl) {
+    try {
+      const byteString = atob(doc.fileDataUrl.split(",")[1]);
+      const mimeMatch = doc.fileDataUrl.match(/:(.*?);/);
+      const mimeType = mimeMatch ? mimeMatch[1] : "application/octet-stream";
+      const ab = new ArrayBuffer(byteString.length);
+      const ia = new Uint8Array(ab);
+      for (let i = 0; i < byteString.length; i++) {
+        ia[i] = byteString.charCodeAt(i);
+      }
+      const blob = new Blob([ab], { type: mimeType });
+      const blobUrl = URL.createObjectURL(blob);
+      const win = window.open(blobUrl, "_blank", "noopener,noreferrer");
+      if (!win) {
+        const a = document.createElement("a");
+        a.href = blobUrl;
+        a.download = doc.fileName || doc.title || "document";
+        a.click();
+      }
+      showToast(`「${doc.fileName || doc.title}」を直接開きました`, "📄");
+    } catch (err) {
+      showToast("資料を開く際にエラーが発生しました", "⚠️");
+    }
+    return;
+  }
+
+  if (!trimmed) return;
+  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+    window.open(trimmed, "_blank", "noopener,noreferrer");
+    showToast("クラウド資料を新しいタブで開きました", "🌐");
+  } else if (trimmed.startsWith("file:///")) {
+    window.open(trimmed, "_blank", "noopener,noreferrer");
+    showToast("ローカル資料リンクを開きました", "📄");
+  } else {
+    // Windowsパス（C:\...）などは file:/// リンク試行＋パスコピー
+    const fileUrl = "file:///" + trimmed.replace(/\\/g, "/");
+    copyTextFallback(trimmed, "資料パスをコピーしました（ブラウザ制限で直接開けない場合はエクスプローラー等に貼り付けて開けます）");
+    try {
+      window.open(fileUrl, "_blank", "noopener,noreferrer");
+    } catch (e) {}
+  }
+}
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function renderDocs() {
+  const kw = document.getElementById("docSearchInput").value.trim().toLowerCase();
+  const cat = document.getElementById("docCategoryFilter").value;
+  const grade = document.getElementById("docGradeFilter").value;
+
+  const filtered = docsList.filter(d => {
+    if (showFavOnly && !d.fav) return false;
+    if (cat !== "ALL" && d.category !== cat) return false;
+    if (grade !== "ALL" && d.grade !== grade) return false;
+    if (kw) {
+      const hay = `${d.title} ${d.category} ${d.grade} ${d.path} ${d.memo}`.toLowerCase();
+      if (!hay.includes(kw)) return false;
+    }
+    return true;
+  });
+
+  // お気に入りを上位に表示
+  filtered.sort((a, b) => (b.fav === a.fav ? 0 : b.fav ? 1 : -1));
+
+  document.getElementById("docCountBadge").textContent = `${filtered.length}件表示中（全${docsList.length}件）`;
+  const tbody = document.getElementById("docTableBody");
+  const emptyEl = document.getElementById("docEmptyState");
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = "";
+    emptyEl.classList.remove("hidden");
+    return;
+  }
+  emptyEl.classList.add("hidden");
+
+  tbody.innerHTML = filtered.map(doc => {
+    const isUrl = doc.path.startsWith("http://") || doc.path.startsWith("https://") || doc.path.startsWith("file:///");
+    const hasDirectFile = Boolean(doc.fileDataUrl);
+    return `
+      <tr class="hover:bg-blue-50/40 transition">
+        <td class="py-3.5 px-4 text-center">
+          <button onclick="toggleDocFav('${doc.id}')" class="text-xl leading-none hover:scale-110 transition" title="お気に入り切替">
+            ${doc.fav ? "⭐" : "☆"}
+          </button>
+        </td>
+        <td class="py-3.5 px-4">
+          <div class="font-extrabold text-slate-900 text-sm">
+            ${escapeHtml(doc.title)}
+            ${hasDirectFile ? `<span class="ml-1.5 inline-block bg-emerald-100 text-emerald-800 text-[11px] font-extrabold px-2 py-0.5 rounded-full">📄 本体リンク済</span>` : ""}
+          </div>
+          ${doc.memo ? `<div class="text-xs text-slate-500 mt-0.5">${escapeHtml(doc.memo)}</div>` : ""}
+        </td>
+        <td class="py-3.5 px-4 whitespace-nowrap">
+          <span class="inline-block bg-slate-100 text-slate-800 text-xs font-bold px-2.5 py-1 rounded-lg border border-slate-200">${escapeHtml(doc.category)}</span>
+          <span class="inline-block bg-blue-50 text-blue-700 text-xs font-bold px-2 py-1 rounded-lg ml-1">${escapeHtml(doc.grade)}</span>
+        </td>
+        <td class="py-3.5 px-4 max-w-xs">
+          <div class="text-xs font-mono bg-slate-100 text-slate-700 px-2.5 py-1.5 rounded-lg truncate border border-slate-200" title="${escapeHtml(doc.path)}">
+            ${escapeHtml(doc.fileName ? `📄 ${doc.fileName} (${doc.path})` : doc.path)}
+          </div>
+        </td>
+        <td class="py-3.5 px-4 text-right whitespace-nowrap space-x-1">
+          <button onclick="openOrCopyDocPath('${doc.id}')" class="${hasDirectFile || isUrl ? "bg-emerald-600 hover:bg-emerald-700" : "bg-blue-600 hover:bg-blue-700"} text-white text-xs font-extrabold px-3 py-2 rounded-lg shadow-xs transition">
+            ${hasDirectFile ? "📄 資料を開く" : isUrl ? "🌐 資料を開く" : "📄 開く / パスコピー"}
+          </button>
+          <button onclick="openDocModal('${doc.id}')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold px-2.5 py-2 rounded-lg transition">
+            編集
+          </button>
+          <button onclick="deleteDoc('${doc.id}')" class="bg-red-50 hover:bg-red-100 text-red-600 text-xs font-bold px-2.5 py-2 rounded-lg transition">
+            削除
+          </button>
+        </td>
+      </tr>
+    `;
+  }).join("");
+}
+
+function handleDocFileSelect(event) {
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+
+  const badge = document.getElementById("docSelectedFileBadge");
+  const titleInput = document.getElementById("docTitleInput");
+  const pathInput = document.getElementById("docPathInput");
+
+  if (!titleInput.value.trim()) {
+    titleInput.value = file.name.replace(/\.[^.]+$/, "");
+  }
+  pathInput.value = file.name;
+
+  if (file.size > 3.5 * 1024 * 1024) {
+    tempDocFileData = null;
+    badge.textContent = `⚠️ 3.5MB超のためファイル名のみ設定（大きいファイルはGoogleドライブURLやフルパス推奨）`;
+    badge.classList.remove("hidden");
+    return;
+  }
+
+  const reader = new FileReader();
+  reader.onload = function (e) {
+    tempDocFileData = {
+      fileName: file.name,
+      fileDataUrl: e.target.result
+    };
+    badge.textContent = `✅ 「${file.name}」の資料リンクをセットしました`;
+    badge.classList.remove("hidden");
+  };
+  reader.readAsDataURL(file);
+}
+
+function openDocModal(editId = null) {
+  const modal = document.getElementById("docModal");
+  const badge = document.getElementById("docSelectedFileBadge");
+  document.getElementById("docEditId").value = editId || "";
+  document.getElementById("docFilePicker").value = "";
+  tempDocFileData = null;
+
+  if (editId) {
+    const item = docsList.find(d => d.id === editId);
+    if (!item) return;
+    document.getElementById("docModalTitle").textContent = "PC資料の編集";
+    document.getElementById("docTitleInput").value = item.title;
+    document.getElementById("docCategoryInput").value = item.category;
+    document.getElementById("docGradeInput").value = item.grade;
+    document.getElementById("docPathInput").value = item.path;
+    document.getElementById("docMemoInput").value = item.memo || "";
+    document.getElementById("docFavInput").checked = Boolean(item.fav);
+    if (item.fileDataUrl) {
+      tempDocFileData = { fileName: item.fileName, fileDataUrl: item.fileDataUrl };
+      badge.textContent = `✅ 本体リンク済：${item.fileName}`;
+      badge.classList.remove("hidden");
+    } else {
+      badge.classList.add("hidden");
+    }
+  } else {
+    document.getElementById("docModalTitle").textContent = "PC資料の新規登録";
+    document.getElementById("docForm").reset();
+    badge.classList.add("hidden");
+  }
+  modal.classList.remove("hidden");
+}
+
+function closeDocModal() {
+  document.getElementById("docModal").classList.add("hidden");
+}
+
+function saveDocForm(e) {
+  e.preventDefault();
+  const editId = document.getElementById("docEditId").value;
+  const payload = {
+    id: editId || "doc_" + Date.now(),
+    title: document.getElementById("docTitleInput").value.trim(),
+    category: document.getElementById("docCategoryInput").value,
+    grade: document.getElementById("docGradeInput").value,
+    path: document.getElementById("docPathInput").value.trim(),
+    memo: document.getElementById("docMemoInput").value.trim(),
+    fav: document.getElementById("docFavInput").checked,
+    fileName: tempDocFileData ? tempDocFileData.fileName : null,
+    fileDataUrl: tempDocFileData ? tempDocFileData.fileDataUrl : null,
+    updatedAt: new Date().toISOString().slice(0, 10)
+  };
+
+  if (editId) {
+    const idx = docsList.findIndex(d => d.id === editId);
+    if (idx !== -1) docsList[idx] = payload;
+    showToast("資料情報を更新しました");
+  } else {
+    docsList.unshift(payload);
+    showToast("新しい資料を管理表に登録しました");
+  }
+  persistData();
+  closeDocModal();
+  renderDocs();
+}
+
+function deleteDoc(id) {
+  docsList = docsList.filter(d => d.id !== id);
+  persistData();
+  renderDocs();
+  showToast("資料を一覧から削除しました", "🗑️");
+}
+
+// =========================================================================
+// ② 職員室備品・資料 QR管理システム ロジック
+// =========================================================================
+function getFilteredQrItems() {
+  const kw = document.getElementById("qrSearchInput").value.trim().toLowerCase();
+  const loc = document.getElementById("qrLocationFilter").value;
+  const st = document.getElementById("qrStatusFilter").value;
+
+  return qrItemsList.filter(item => {
+    if (loc !== "ALL" && item.location !== loc) return false;
+    if (st !== "ALL" && item.status !== st) return false;
+    if (kw) {
+      const hay = `${item.codeNum} ${item.name} ${item.location} ${item.shelfDetail} ${item.owner} ${item.memo}`.toLowerCase();
+      if (!hay.includes(kw)) return false;
+    }
+    return true;
+  });
+}
+
+function renderQrItems() {
+  const filtered = getFilteredQrItems();
+  const grid = document.getElementById("qrCardsGrid");
+  const emptyEl = document.getElementById("qrEmptyState");
+
+  if (filtered.length === 0) {
+    grid.innerHTML = "";
+    emptyEl.classList.remove("hidden");
+    return;
+  }
+  emptyEl.classList.add("hidden");
+
+  grid.innerHTML = filtered.map(item => {
+    const badgeClass =
+      item.status === "保管中"
+        ? "bg-emerald-100 text-emerald-800 border-emerald-300"
+        : item.status === "貸出中"
+          ? "bg-amber-100 text-amber-800 border-amber-300"
+          : "bg-red-100 text-red-800 border-red-300";
+
+    return `
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 flex flex-col justify-between hover:shadow-md transition">
+        <div>
+          <div class="flex items-start justify-between gap-2 mb-3">
+            <div>
+              <span class="inline-block font-mono text-xs font-extrabold bg-slate-900 text-white px-2.5 py-0.5 rounded-md">${escapeHtml(item.codeNum)}</span>
+              <span class="inline-block text-xs font-extrabold px-2.5 py-0.5 rounded-full border ml-1 ${badgeClass}">${escapeHtml(item.status)}</span>
+              <h3 class="font-extrabold text-slate-900 text-base mt-1.5 leading-snug">${escapeHtml(item.name)}</h3>
+            </div>
+            <!-- QR描画ターゲット -->
+            <div id="qr_box_${item.id}" class="qr-container w-20 h-20 shrink-0 bg-white p-1 border border-slate-200 rounded-lg"></div>
+          </div>
+
+          <div class="space-y-1.5 text-xs bg-slate-50 p-3 rounded-xl border border-slate-100">
+            <div class="flex items-center gap-1.5">
+              <span class="font-bold text-slate-500 w-16 shrink-0">保管場所:</span>
+              <span class="font-extrabold text-teal-800">${escapeHtml(item.location)}</span>
+            </div>
+            ${item.shelfDetail ? `
+            <div class="flex items-center gap-1.5">
+              <span class="font-bold text-slate-500 w-16 shrink-0">棚・詳細:</span>
+              <span class="font-semibold text-slate-800">${escapeHtml(item.shelfDetail)}</span>
+            </div>` : ""}
+            <div class="flex items-center gap-1.5">
+              <span class="font-bold text-slate-500 w-16 shrink-0">担当/利用:</span>
+              <span class="font-semibold text-slate-800">${escapeHtml(item.owner || "未指定")}</span>
+            </div>
+            ${item.memo ? `
+            <div class="pt-1 border-t border-slate-200/70 text-slate-600">
+              📝 ${escapeHtml(item.memo)}
+            </div>` : ""}
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-1.5 mt-4 pt-3 border-t border-slate-100">
+          <button onclick="quickToggleQrStatus('${item.id}')" class="text-xs font-extrabold px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 transition">
+            🔄 状態切替
+          </button>
+          <div class="flex items-center gap-1">
+            <button onclick="printSingleLabel('${item.id}')" class="text-xs font-bold px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white transition">
+              🖨️ ラベル
+            </button>
+            <button onclick="openQrModal('${item.id}')" class="text-xs font-bold px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition">
+              編集
+            </button>
+            <button onclick="deleteQrItem('${item.id}')" class="text-xs font-bold px-2 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 transition">
+              削除
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  // DOM生成後にQRコードを描画
+  filtered.forEach(item => {
+    const box = document.getElementById(`qr_box_${item.id}`);
+    if (box && typeof QRCode !== "undefined") {
+      box.innerHTML = "";
+      // UTF-8日本語の長文によるcode length overflowを防ぐため管理番号をQR化
+      const qrText = String(item.codeNum || item.id).trim();
+      try {
+        new QRCode(box, {
+          text: qrText,
+          width: 70,
+          height: 70,
+          colorDark: "#0f172a",
+          colorLight: "#ffffff",
+          correctLevel: QRCode.CorrectLevel.L
+        });
+      } catch (err) {
+        box.innerHTML = `<div class="text-[10px] font-mono font-bold text-slate-700 flex items-center justify-center h-full">${escapeHtml(qrText)}</div>`;
+      }
+    }
+  });
+}
+
+function quickToggleQrStatus(id) {
+  const item = qrItemsList.find(q => q.id === id);
+  if (!item) return;
+  const order = ["保管中", "貸出中", "点検・補充要"];
+  const nextIdx = (order.indexOf(item.status) + 1) % order.length;
+  item.status = order[nextIdx];
+  persistData();
+  renderQrItems();
+  showToast(`「${item.name}」の状態を【${item.status}】に変更しました`);
+}
+
+function generateNextQrCodeNum() {
+  let maxNum = 0;
+  qrItemsList.forEach(q => {
+    const m = String(q.codeNum).match(/(\d+)/);
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (n > maxNum) maxNum = n;
+    }
+  });
+  return "QR-" + String(maxNum + 1).padStart(3, "0");
+}
+
+function openQrModal(editId = null) {
+  const modal = document.getElementById("qrModal");
+  document.getElementById("qrEditId").value = editId || "";
+  if (editId) {
+    const item = qrItemsList.find(q => q.id === editId);
+    if (!item) return;
+    document.getElementById("qrModalTitle").textContent = "備品・QR情報の編集";
+    document.getElementById("qrCodeNumInput").value = item.codeNum;
+    document.getElementById("qrNameInput").value = item.name;
+    document.getElementById("qrLocationInput").value = item.location;
+    document.getElementById("qrStatusInput").value = item.status;
+    document.getElementById("qrShelfDetailInput").value = item.shelfDetail || "";
+    document.getElementById("qrOwnerInput").value = item.owner || "";
+    document.getElementById("qrMemoInput").value = item.memo || "";
+  } else {
+    document.getElementById("qrModalTitle").textContent = "職員室備品・資料の新規QR発行";
+    document.getElementById("qrForm").reset();
+    document.getElementById("qrCodeNumInput").value = generateNextQrCodeNum();
+  }
+  modal.classList.remove("hidden");
+}
+
+function closeQrModal() {
+  document.getElementById("qrModal").classList.add("hidden");
+}
+
+function saveQrForm(e) {
+  e.preventDefault();
+  const editId = document.getElementById("qrEditId").value;
+  const payload = {
+    id: editId || "qr_" + Date.now(),
+    codeNum: document.getElementById("qrCodeNumInput").value.trim().toUpperCase(),
+    name: document.getElementById("qrNameInput").value.trim(),
+    location: document.getElementById("qrLocationInput").value,
+    status: document.getElementById("qrStatusInput").value,
+    shelfDetail: document.getElementById("qrShelfDetailInput").value.trim(),
+    owner: document.getElementById("qrOwnerInput").value.trim(),
+    memo: document.getElementById("qrMemoInput").value.trim()
+  };
+
+  if (editId) {
+    const idx = qrItemsList.findIndex(q => q.id === editId);
+    if (idx !== -1) qrItemsList[idx] = payload;
+    showToast("備品・QR情報を更新しました");
+  } else {
+    qrItemsList.unshift(payload);
+    showToast(`管理番号 ${payload.codeNum} のQRコードを発行しました`);
+  }
+  persistData();
+  closeQrModal();
+  renderQrItems();
+}
+
+function deleteQrItem(id) {
+  qrItemsList = qrItemsList.filter(q => q.id !== id);
+  persistData();
+  renderQrItems();
+  showToast("備品データを削除しました", "🗑️");
+}
+
+// =========================================================================
+// QRラベル印刷機能（単体・一括）
+// =========================================================================
+function buildAndPrintLabels(items) {
+  if (!items || items.length === 0) {
+    showToast("印刷するQRラベルがありません", "⚠️");
+    return;
+  }
+  const area = document.getElementById("printLabelArea");
+  area.innerHTML = items.map((item, idx) => `
+    <div style="border: 2px solid #0f172a; border-radius: 8px; padding: 10px; text-align: center; page-break-inside: avoid;">
+      <div style="font-size: 11px; font-weight: 800; background: #0f172a; color: #fff; padding: 2px 6px; border-radius: 4px; display: inline-block; margin-bottom: 4px;">
+        ${escapeHtml(item.codeNum)} / ${escapeHtml(item.location)}
+      </div>
+      <div id="print_qr_${idx}" class="qr-container" style="margin: 6px auto; width: 96px; height: 96px;"></div>
+      <div style="font-size: 12px; font-weight: 800; color: #0f172a; margin-top: 4px; line-height: 1.3;">
+        ${escapeHtml(item.name)}
+      </div>
+      <div style="font-size: 10px; color: #475569; margin-top: 2px;">
+        定位置: ${escapeHtml(item.shelfDetail || item.location)}
+      </div>
+    </div>
+  `).join("");
+
+  items.forEach((item, idx) => {
+    const target = document.getElementById(`print_qr_${idx}`);
+    if (target && typeof QRCode !== "undefined") {
+      const qrText = String(item.codeNum || item.id).trim();
+      try {
+        new QRCode(target, {
+          text: qrText,
+          width: 96,
+          height: 96,
+          colorDark: "#000000",
+          colorLight: "#ffffff",
+          correctLevel: QRCode.CorrectLevel.L
+        });
+      } catch (err) {
+        target.innerHTML = `<div style="font-family:monospace;font-weight:bold;padding-top:36px;">${escapeHtml(qrText)}</div>`;
+      }
+    }
+  });
+
+  setTimeout(() => {
+    window.print();
+  }, 250);
+}
+
+function printSingleLabel(id) {
+  const item = qrItemsList.find(q => q.id === id);
+  if (item) buildAndPrintLabels([item]);
+}
+
+function printSelectedLabels() {
+  buildAndPrintLabels(getFilteredQrItems());
+}
+
+// =========================================================================
+// QR読み取り照会・貸出返却モーダル
+// =========================================================================
+function openQrScannerModal() {
+  document.getElementById("qrLookupInput").value = "";
+  document.getElementById("qrLookupResult").classList.add("hidden");
+  document.getElementById("qrScannerModal").classList.remove("hidden");
+  setTimeout(() => document.getElementById("qrLookupInput").focus(), 100);
+}
+
+function closeQrScannerModal() {
+  document.getElementById("qrScannerModal").classList.add("hidden");
+}
+
+function lookupQrCode() {
+  const raw = document.getElementById("qrLookupInput").value.trim().toUpperCase();
+  const resBox = document.getElementById("qrLookupResult");
+  if (!raw) return;
+
+  // バーコードリーダーでフル文字列が入力された場合も管理番号を抽出して照合
+  const matchCode = raw.match(/QR-\d+/);
+  const queryCode = matchCode ? matchCode[0] : raw;
+
+  const found = qrItemsList.find(q => q.codeNum.toUpperCase() === queryCode || q.name.toUpperCase().includes(queryCode));
+  resBox.classList.remove("hidden");
+
+  if (!found) {
+    resBox.innerHTML = `<div class="text-red-600 font-bold">❌ 「${escapeHtml(raw)}」に一致する備品が見つかりませんでした。</div>`;
+    return;
+  }
+
+  resBox.innerHTML = `
+    <div class="space-y-2">
+      <div class="flex items-center justify-between">
+        <span class="font-mono text-xs font-extrabold bg-slate-900 text-white px-2 py-0.5 rounded">${escapeHtml(found.codeNum)}</span>
+        <span class="text-xs font-extrabold text-teal-700">現在：【${escapeHtml(found.status)}】</span>
+      </div>
+      <div class="font-extrabold text-base text-slate-900">${escapeHtml(found.name)}</div>
+      <div class="text-xs text-slate-700">📍 <strong>定位置：</strong>${escapeHtml(found.location)}（${escapeHtml(found.shelfDetail || "詳細なし")}）</div>
+      <div class="text-xs text-slate-700">👤 <strong>担当/利用者：</strong>${escapeHtml(found.owner || "未指定")}</div>
+      <div class="pt-2 flex gap-2">
+        <button onclick="setQrStatusFromLookup('${found.id}', '貸出中')" class="flex-1 bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold py-2 rounded-lg">📤 持ち出し（貸出中）にする</button>
+        <button onclick="setQrStatusFromLookup('${found.id}', '保管中')" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold py-2 rounded-lg">📥 返却（保管中）にする</button>
+      </div>
+    </div>
+  `;
+}
+
+function setQrStatusFromLookup(id, newStatus) {
+  const item = qrItemsList.find(q => q.id === id);
+  if (!item) return;
+  item.status = newStatus;
+  persistData();
+  renderQrItems();
+  lookupQrCode();
+  showToast(`「${item.name}」を【${newStatus}】に更新しました`);
+}
+
+// =========================================================================
+// JSONバックアップ保存・復元
+// =========================================================================
+function exportAllData() {
+  const bundle = {
+    exportedAt: new Date().toISOString(),
+    docs: docsList,
+    qrItems: qrItemsList
+  };
+  const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `teacher_management_backup_${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast("全データをバックアップファイルとして保存しました", "💾");
+}
+
+function importAllData(event) {
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = function (e) {
+    try {
+      const parsed = JSON.parse(e.target.result);
+      if (Array.isArray(parsed.docs)) docsList = parsed.docs;
+      if (Array.isArray(parsed.qrItems)) qrItemsList = parsed.qrItems;
+      persistData();
+      renderDocs();
+      renderQrItems();
+      showToast("バックアップデータを復元しました", "📂");
+    } catch (err) {
+      showToast("ファイルの読み込みに失敗しました", "⚠️");
+    }
+  };
+  reader.readAsText(file);
+  event.target.value = "";
+}
+
+// 初期化
+window.addEventListener("load", () => {
+  loadAllData();
+  renderDocs();
+  renderQrItems();
+});
+</script>
+</body>
+</html>
