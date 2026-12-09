@@ -526,19 +526,44 @@ function initCustomDocCategoryUI() {
 }
 
 // =========================================================================
-// ① 資料・共有リンク管理 ロジック（手元資料は共有対象外）
+// ① 資料・共有リンク管理 ロジック（手元資料は絶対に共有しない）
 // =========================================================================
 function isSharedDocLink(pathStr) {
   return /^https?:\/\//i.test(String(pathStr || "").trim());
 }
 
+function isPrivatePersonalDoc(doc) {
+  if (!doc || typeof doc !== "object") return true;
+  if (doc.isPrivate === true || doc.privateOnly === true) return true;
+  if (doc.hasStoredFile || doc.fileName || doc.fileDataUrl) return true;
+  if (!isSharedDocLink(doc.path)) return true;
+  return false;
+}
+
+function isStrictlyShareableDoc(doc) {
+  return Boolean(doc) && isSharedDocLink(doc.path) && !isPrivatePersonalDoc(doc);
+}
+
 function getShareableDocsOnly() {
-  return docsList.filter(d => isSharedDocLink(d.path));
+  return docsList.filter(d => isStrictlyShareableDoc(d));
+}
+
+function sanitizeDocForShare(doc) {
+  return {
+    id: doc.id,
+    title: doc.title,
+    category: doc.category,
+    grade: doc.grade,
+    path: String(doc.path || "").trim(),
+    memo: doc.memo || "",
+    fav: Boolean(doc.fav),
+    updatedAt: doc.updatedAt || new Date().toISOString()
+  };
 }
 
 function getDocOpenButtonHtml(doc) {
   if (!doc || !doc.id) return "";
-  if (isSharedDocLink(doc.path)) {
+  if (!isPrivatePersonalDoc(doc) && isSharedDocLink(doc.path)) {
     return `
       <button type="button" onclick="event.stopPropagation(); openDocItem('${doc.id}');" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold px-3 py-2 rounded-lg transition shadow-xs">
         開く
@@ -591,12 +616,12 @@ function renderDocs() {
   emptyEl.classList.add("hidden");
 
   tbody.innerHTML = filtered.map(doc => {
-    const isShared = isSharedDocLink(doc.path);
+    const isShared = !isPrivatePersonalDoc(doc) && isSharedDocLink(doc.path);
     const kindBadge = isShared
       ? `<span class="inline-block bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-extrabold px-2 py-0.5 rounded-full">共有リンク</span>`
       : `<span class="inline-block bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-extrabold px-2 py-0.5 rounded-full">手元資料（非共有）</span>`;
 
-    const targetLabel = doc.path || doc.fileName || "未設定";
+    const targetLabel = doc.fileName || doc.path || "未設定";
 
     return `
       <tr class="hover:bg-slate-50 transition">
@@ -797,6 +822,7 @@ function promptAndBindFileForDoc(item) {
       await saveDocBinaryToDb(item.id, file, file.name);
       item.fileName = file.name;
       item.hasStoredFile = true;
+      item.isPrivate = true;
       persistData();
       renderDocs();
       triggerOpenUrlOrBlob(file, file.name);
@@ -827,12 +853,6 @@ async function openDocItem(id) {
 
   const rawPath = String(item.path || "").trim();
 
-  if (/^(https?:\/\/|file:\/\/)/i.test(rawPath)) {
-    triggerOpenUrlOrBlob(rawPath, item.fileName || item.title);
-    showToast(`「${item.title}」を開きました`);
-    return;
-  }
-
   if (typeof tempDocFileData !== "undefined" && tempDocFileData && document.getElementById("docEditId")?.value === id) {
     const immediateSrc = tempDocFileData.fileBlob || tempDocFileData.fileDataUrl;
     if (immediateSrc && triggerOpenUrlOrBlob(immediateSrc, tempDocFileData.fileName || item.fileName || item.title)) {
@@ -855,6 +875,12 @@ async function openDocItem(id) {
       showToast(`「${dbRecord.fileName || item.fileName || item.title}」を開きました`);
       return;
     }
+  }
+
+  if (/^(https?:\/\/|file:\/\/)/i.test(rawPath) && !isPrivatePersonalDoc(item)) {
+    triggerOpenUrlOrBlob(rawPath, item.fileName || item.title);
+    showToast(`「${item.title}」を開きました`);
+    return;
   }
 
   if (/^[a-zA-Z]:\\|^\\\\|^\/(Users|home|Volumes|mnt)\//i.test(rawPath)) {
@@ -933,13 +959,13 @@ async function openDocModal(editId = null) {
       };
       badge.textContent = `✅ 手元保存済ファイルあり（非共有）：${tempDocFileData.fileName}`;
       badge.classList.remove("hidden");
-    } else if (item.fileDataUrl) {
+    } else if (item.fileDataUrl || item.fileName) {
       tempDocFileData = {
         fileName: item.fileName,
         fileBlob: null,
-        fileDataUrl: item.fileDataUrl
+        fileDataUrl: item.fileDataUrl || null
       };
-      badge.textContent = `✅ 手元リンク済（非共有）：${item.fileName}`;
+      badge.textContent = `✅ 手元ファイル設定済（非共有）：${item.fileName || item.path}`;
       badge.classList.remove("hidden");
     } else {
       badge.classList.add("hidden");
@@ -963,6 +989,7 @@ async function saveDocForm(e) {
   const editId = document.getElementById("docEditId").value;
   const docId = editId || "doc_" + Date.now();
   const chosenCat = document.getElementById("docCategoryInput").value.trim() || "その他";
+  const pathVal = document.getElementById("docPathInput").value.trim();
 
   if (!DEFAULT_DOC_CATEGORIES.includes(chosenCat) && !customDocCategoriesList.includes(chosenCat)) {
     customDocCategoriesList.push(chosenCat);
@@ -983,17 +1010,26 @@ async function saveDocForm(e) {
       ? tempDocFileData.fileDataUrl
       : null;
 
+  const hasFile = Boolean(
+    savedToDb ||
+    inlineDataUrl ||
+    (tempDocFileData && tempDocFileData.fileName)
+  );
+  const isPrivateDoc = hasFile || !isSharedDocLink(pathVal);
+
   const payload = {
     id: docId,
     title: document.getElementById("docTitleInput").value.trim(),
     category: chosenCat,
     grade: document.getElementById("docGradeInput").value,
-    path: document.getElementById("docPathInput").value.trim(),
+    path: pathVal,
     memo: document.getElementById("docMemoInput").value.trim(),
     fav: document.getElementById("docFavInput").checked,
     fileName: tempDocFileData ? tempDocFileData.fileName : null,
     fileDataUrl: inlineDataUrl,
     hasStoredFile: Boolean(savedToDb || inlineDataUrl),
+    isPrivate: isPrivateDoc,
+    privateOnly: isPrivateDoc,
     updatedAt: new Date().toISOString()
   };
 
@@ -1456,7 +1492,7 @@ function initCustomLocationUI() {
 }
 
 // =========================================================================
-// 共有反映（手元資料は維持しつつ、共有リンク・備品QR・保管場所を更新）
+// 共有反映（手元資料は維持・除外し、共有リンク・備品QR・保管場所を更新）
 // =========================================================================
 const STORAGE_KEY_SHEET_URL = "teacher_sys_shared_sheet_url_v1";
 
@@ -1494,15 +1530,10 @@ function applySharedPayload(parsed) {
   if (!parsed || typeof parsed !== "object") return false;
 
   if (Array.isArray(parsed.docs)) {
-    const myPrivateDocs = docsList.filter(d => !isSharedDocLink(d.path));
+    const myPrivateDocs = docsList.filter(d => isPrivatePersonalDoc(d));
     const incomingSharedDocs = parsed.docs
-      .filter(d => isSharedDocLink(d && d.path))
-      .map(d => {
-        const copy = { ...d };
-        delete copy.fileDataUrl;
-        copy.hasStoredFile = false;
-        return copy;
-      });
+      .filter(d => isStrictlyShareableDoc(d))
+      .map(d => sanitizeDocForShare(d));
     docsList = [...incomingSharedDocs, ...myPrivateDocs];
   }
 
@@ -1559,12 +1590,7 @@ function decodeShareDataFromHash(hashStr) {
 }
 
 function buildShareablePayload() {
-  const sharedDocsOnly = getShareableDocsOnly().map(d => {
-    const copy = { ...d };
-    delete copy.fileDataUrl;
-    copy.hasStoredFile = false;
-    return copy;
-  });
+  const sharedDocsOnly = getShareableDocsOnly().map(d => sanitizeDocForShare(d));
   return {
     updatedAt: new Date().toISOString(),
     docs: sharedDocsOnly,
