@@ -891,7 +891,7 @@ function renderQrItems() {
             <button onclick="openQrModal('${item.id}')" class="text-xs font-bold px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition">
               編集
             </button>
-            <button onclick="deleteQrItem('${item.id}')" class="text-xs font-bold px-2 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 transition">
+            <button onclick="deleteQrItem('${item.id}')" class="text-xs font-bold px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 transition">
               削除
             </button>
           </div>
@@ -905,7 +905,6 @@ function renderQrItems() {
     const box = document.getElementById(`qr_box_${item.id}`);
     if (box && typeof QRCode !== "undefined") {
       box.innerHTML = "";
-      // UTF-8日本語の長文によるcode length overflowを防ぐため管理番号をQR化
       const qrText = String(item.codeNum || item.id).trim();
       try {
         new QRCode(box, {
@@ -1082,7 +1081,6 @@ function lookupQrCode() {
   const resBox = document.getElementById("qrLookupResult");
   if (!raw) return;
 
-  // バーコードリーダーでフル文字列が入力された場合も管理番号を抽出して照合
   const matchCode = raw.match(/QR-\d+/);
   const queryCode = matchCode ? matchCode[0] : raw;
 
@@ -1122,13 +1120,137 @@ function setQrStatusFromLookup(id, newStatus) {
 }
 
 // =========================================================================
+// 保管場所の自由追記・保存（LocalStorage + バックアップ連動）
+// =========================================================================
+const STORAGE_KEY_LOCATIONS = "teacher_sys_custom_locations_v1";
+
+const DEFAULT_LOCATIONS = [
+  { value: "職員室・中央棚", label: "🗄️ 職員室・中央棚" },
+  { value: "印刷室・教材室", label: "🖨️ 印刷室・教材室" },
+  { value: "理科室・特別教室", label: "🔬 理科室・特別教室" },
+  { value: "体育館・体育倉庫", label: "🏀 体育館・体育倉庫" },
+  { value: "放送室・ICT機器庫", label: "💻 放送室・ICT機器庫" },
+  { value: "書庫・キャビネット", label: "📁 書庫・キャビネット" }
+];
+
+let customLocationsList = [];
+
+function loadCustomLocations() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY_LOCATIONS);
+    customLocationsList = saved ? JSON.parse(saved) : [];
+  } catch (e) {
+    customLocationsList = [];
+  }
+}
+
+function saveCustomLocations() {
+  try {
+    localStorage.setItem(STORAGE_KEY_LOCATIONS, JSON.stringify(customLocationsList));
+  } catch (e) {
+    showToast("⚠️ 保管場所の保存に失敗しました", "⚠️");
+  }
+}
+
+function getAllLocations() {
+  const customs = customLocationsList.map(name => ({
+    value: name,
+    label: `📍 ${name}`
+  }));
+  return [...DEFAULT_LOCATIONS, ...customs];
+}
+
+function renderLocationSelects(preferredInputValue = null) {
+  const filterSel = document.getElementById("qrLocationFilter");
+  const inputSel = document.getElementById("qrLocationInput");
+  const allLocs = getAllLocations();
+
+  if (filterSel) {
+    const prevFilter = filterSel.value;
+    filterSel.innerHTML =
+      `<option value="ALL">すべての保管場所</option>` +
+      allLocs.map(l => `<option value="${escapeHtml(l.value)}">${escapeHtml(l.label)}</option>`).join("");
+    if (prevFilter && (prevFilter === "ALL" || allLocs.some(l => l.value === prevFilter))) {
+      filterSel.value = prevFilter;
+    }
+  }
+
+  if (inputSel) {
+    const targetVal = preferredInputValue || inputSel.value;
+    inputSel.innerHTML = allLocs
+      .map(l => `<option value="${escapeHtml(l.value)}">${escapeHtml(l.label)}</option>`)
+      .join("");
+    if (targetVal && allLocs.some(l => l.value === targetVal)) {
+      inputSel.value = targetVal;
+    }
+  }
+}
+
+function addCustomLocationFromUI() {
+  const inputEl = document.getElementById("newCustomLocationInput");
+  if (!inputEl) return;
+
+  const newName = inputEl.value.trim();
+  if (!newName) {
+    showToast("追加する保管場所を入力してください", "⚠️");
+    return;
+  }
+
+  const alreadyExists =
+    DEFAULT_LOCATIONS.some(d => d.value === newName) ||
+    customLocationsList.includes(newName);
+
+  if (alreadyExists) {
+    showToast("その保管場所はすでに登録されています", "⚠️");
+    return;
+  }
+
+  customLocationsList.push(newName);
+  saveCustomLocations();
+  renderLocationSelects(newName);
+  inputEl.value = "";
+  showToast(`保管場所「${newName}」を追加しました`);
+}
+
+function initCustomLocationUI() {
+  loadCustomLocations();
+
+  const inputSel = document.getElementById("qrLocationInput");
+  if (inputSel && !document.getElementById("customLocationBox")) {
+    const box = document.createElement("div");
+    box.id = "customLocationBox";
+    box.className = "mt-2 flex gap-1.5";
+    box.innerHTML = `
+      <input
+        type="text"
+        id="newCustomLocationInput"
+        placeholder="保管場所を追記（例：保健室）"
+        onkeydown="if(event.key==='Enter'){event.preventDefault();addCustomLocationFromUI();}"
+        class="flex-1 px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-teal-500 focus:outline-none"
+      />
+      <button
+        type="button"
+        onclick="addCustomLocationFromUI()"
+        class="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-extrabold whitespace-nowrap transition"
+      >
+        ＋ 追記
+      </button>
+    `;
+    inputSel.insertAdjacentElement("afterend", box);
+  }
+
+  renderLocationSelects();
+}
+
+// =========================================================================
 // JSONバックアップ保存・復元
 // =========================================================================
 function exportAllData() {
   const bundle = {
     exportedAt: new Date().toISOString(),
     docs: docsList,
-    qrItems: qrItemsList
+    qrItems: qrItemsList,
+    customLocations: customLocationsList
   };
   const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
@@ -1149,6 +1271,11 @@ function importAllData(event) {
       const parsed = JSON.parse(e.target.result);
       if (Array.isArray(parsed.docs)) docsList = parsed.docs;
       if (Array.isArray(parsed.qrItems)) qrItemsList = parsed.qrItems;
+      if (Array.isArray(parsed.customLocations)) {
+        customLocationsList = parsed.customLocations;
+        saveCustomLocations();
+        renderLocationSelects();
+      }
       persistData();
       renderDocs();
       renderQrItems();
@@ -1164,118 +1291,10 @@ function importAllData(event) {
 // 初期化
 window.addEventListener("load", () => {
   loadAllData();
+  initCustomLocationUI();
   renderDocs();
   renderQrItems();
 });
-</script>
-  <script>
-(function() {
-  const STORAGE_KEY = 'material_checker_custom_locations_v1';
-
-  // デフォルトの保管場所リスト
-  const DEFAULT_LOCATIONS = [
-    '🗄️ 職員室・中央棚',
-    '🖨️ 印刷室・教材室',
-    '🔬 理科室・特別教室',
-    '🏀 体育館・体育倉庫',
-    '💻 放送室・ICT機器庫',
-    '📁 書庫・キャビネット'
-  ];
-
-  // 保存済みのカスタム保管場所を取得
-  function getCustomLocations() {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      return saved ? JSON.parse(saved) : [];
-    } catch (e) {
-      return [];
-    }
-  }
-
-  // カスタム保管場所を保存
-  function saveCustomLocations(list) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
-  }
-
-  // ページ内の「保管場所」関連のselect要素をすべて取得して選択肢を同期
-  function syncLocationSelects() {
-    const allLocations = [...DEFAULT_LOCATIONS, ...getCustomLocations()];
-    const selects = document.querySelectorAll('select');
-
-    selects.forEach(select => {
-      const optionsText = Array.from(select.options).map(o => o.text);
-      // 「職員室・中央棚」を含むセレクトボックスを保管場所プルダウンと判定
-      if (!optionsText.some(t => t.includes('職員室・中央棚'))) return;
-
-      const currentVal = select.value;
-      const hasAllOption = optionsText[0] && optionsText[0].includes('すべての保管場所');
-
-      // 選択肢を再構築
-      select.innerHTML = '';
-      if (hasAllOption) {
-        const allOpt = document.createElement('option');
-        allOpt.value = '';
-        allOpt.textContent = 'すべての保管場所';
-        select.appendChild(allOpt);
-      }
-
-      allLocations.forEach(loc => {
-        const opt = document.createElement('option');
-        opt.value = loc;
-        opt.textContent = loc;
-        select.appendChild(opt);
-      });
-
-      // 元の選択状態を復元
-      if (currentVal && allLocations.includes(currentVal)) {
-        select.value = currentVal;
-      }
-    });
-  }
-
-  // 新しい保管場所を追加する関数（ボタンから呼び出し）
-  window.addCustomLocation = function() {
-    const input = document.getElementById('newLocationInput');
-    if (!input) return;
-
-    const newLoc = input.value.trim();
-    if (!newLoc) {
-      alert('追加する保管場所の名前を入力してください。');
-      return;
-    }
-
-    const customList = getCustomLocations();
-    const allList = [...DEFAULT_LOCATIONS, ...customList];
-
-    if (allList.includes(newLoc)) {
-      alert('その保管場所はすでに登録されています。');
-      return;
-    }
-
-    customList.push(newLoc);
-    saveCustomLocations(customList);
-    syncLocationSelects();
-
-    // 登録モーダル内のプルダウンを追加した場所に自動選択
-    const modalSelect = document.getElementById('qrLocationSelect') || 
-      Array.from(document.querySelectorAll('select')).find(s => 
-        !s.options[0]?.text.includes('すべての保管場所') && 
-        Array.from(s.options).some(o => o.text.includes('職員室・中央棚'))
-      );
-    if (modalSelect) {
-      modalSelect.value = newLoc;
-    }
-
-    input.value = '';
-  };
-
-  // ページ読み込み時に実行
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', syncLocationSelects);
-  } else {
-    syncLocationSelects();
-  }
-})();
 </script>
 </body>
 </html>
