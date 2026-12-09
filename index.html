@@ -692,7 +692,7 @@ function renderDocs() {
             ${hasDirectFile ? "📄 資料を開く" : isUrl ? "🌐 資料を開く" : "📄 開く / パスコピー"}
           </button>
           <button onclick="openDocModal('${doc.id}')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold px-2.5 py-2 rounded-lg transition">
-            編集
+           編集
           </button>
           <button onclick="deleteDoc('${doc.id}')" class="bg-red-50 hover:bg-red-100 text-red-600 text-xs font-bold px-2.5 py-2 rounded-lg transition">
             削除
@@ -784,7 +784,7 @@ function saveDocForm(e) {
     fav: document.getElementById("docFavInput").checked,
     fileName: tempDocFileData ? tempDocFileData.fileName : null,
     fileDataUrl: tempDocFileData ? tempDocFileData.fileDataUrl : null,
-    updatedAt: new Date().toISOString().slice(0, 10)
+    updatedAt: new Date().toISOString()
   };
 
   if (editId) {
@@ -927,6 +927,7 @@ function quickToggleQrStatus(id) {
   const order = ["保管中", "貸出中", "点検・補充要"];
   const nextIdx = (order.indexOf(item.status) + 1) % order.length;
   item.status = order[nextIdx];
+  item.updatedAt = new Date().toISOString();
   persistData();
   renderQrItems();
   showToast(`「${item.name}」の状態を【${item.status}】に変更しました`);
@@ -981,7 +982,8 @@ function saveQrForm(e) {
     status: document.getElementById("qrStatusInput").value,
     shelfDetail: document.getElementById("qrShelfDetailInput").value.trim(),
     owner: document.getElementById("qrOwnerInput").value.trim(),
-    memo: document.getElementById("qrMemoInput").value.trim()
+    memo: document.getElementById("qrMemoInput").value.trim(),
+    updatedAt: new Date().toISOString()
   };
 
   if (editId) {
@@ -1112,6 +1114,7 @@ function setQrStatusFromLookup(id, newStatus) {
   const item = qrItemsList.find(q => q.id === id);
   if (!item) return;
   item.status = newStatus;
+  item.updatedAt = new Date().toISOString();
   persistData();
   renderQrItems();
   lookupQrCode();
@@ -1119,7 +1122,7 @@ function setQrStatusFromLookup(id, newStatus) {
 }
 
 // =========================================================================
-// 保管場所の自由追記・保存（LocalStorage + バックアップ連動）
+// 保管場所の自由追記・保存
 // =========================================================================
 const STORAGE_KEY_LOCATIONS = "teacher_sys_custom_locations_v1";
 
@@ -1242,13 +1245,48 @@ function initCustomLocationUI() {
 }
 
 // =========================================================================
-// ド素人の先生でも迷わない2大共有機能
-// ① 画面全体ドラッグ＆ドロップ読込  ② 「共有URLをコピー」→開くだけで自動反映
+// 削除反映優先＋共有シート導線＋URL未踏注意表示
 // =========================================================================
-function applyImportedPayload(parsed) {
+const STORAGE_KEY_SHEET_URL = "teacher_sys_shared_sheet_url_v1";
+
+function getSavedSheetUrl() {
+  try {
+    return localStorage.getItem(STORAGE_KEY_SHEET_URL) || "";
+  } catch (e) {
+    return "";
+  }
+}
+
+function saveSheetUrl(url) {
+  try {
+    localStorage.setItem(STORAGE_KEY_SHEET_URL, url);
+  } catch (e) {}
+}
+
+function openSharedSheet() {
+  const currentUrl = getSavedSheetUrl();
+  const input = window.prompt(
+    "共有スプレッドシートのURLを入力してください（一度登録すると次回からそのまま開けます）",
+    currentUrl || "https://docs.google.com/spreadsheets/d/"
+  );
+  if (input === null) return;
+  const trimmed = input.trim();
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) {
+    showToast("https:// から始まるスプレッドシートのURLを入力してください", "⚠️");
+    return;
+  }
+  saveSheetUrl(trimmed);
+  window.open(trimmed, "_blank", "noopener,noreferrer");
+}
+
+function applyOverwritePayload(parsed) {
   if (!parsed || typeof parsed !== "object") return false;
-  if (Array.isArray(parsed.docs)) docsList = parsed.docs;
-  if (Array.isArray(parsed.qrItems)) qrItemsList = parsed.qrItems;
+  if (Array.isArray(parsed.docs)) {
+    docsList = parsed.docs;
+  }
+  if (Array.isArray(parsed.qrItems)) {
+    qrItemsList = parsed.qrItems;
+  }
   if (Array.isArray(parsed.customLocations)) {
     customLocationsList = parsed.customLocations;
     saveCustomLocations();
@@ -1260,17 +1298,17 @@ function applyImportedPayload(parsed) {
   return true;
 }
 
-function readJsonFileAndApply(file) {
+function readJsonFileAndOverwrite(file) {
   if (!file) return;
   const reader = new FileReader();
   reader.onload = function (e) {
     try {
       const parsed = JSON.parse(e.target.result);
-      if (applyImportedPayload(parsed)) {
-        showToast(`「${file.name}」の最新データを反映しました！`, "✅");
+      if (applyOverwritePayload(parsed)) {
+        showToast(`「${file.name}」の最新データで反映しました（削除も反映）`, "✅");
       }
     } catch (err) {
-      showToast("読み込めないファイル形式です（.jsonを選んでください）", "⚠️");
+      showToast("JSONファイルを読み込めませんでした", "⚠️");
     }
   };
   reader.readAsText(file);
@@ -1297,13 +1335,13 @@ function decodeShareDataFromHash(hashStr) {
 }
 
 function copyShareUrlToClipboard() {
-  // URLが長くなりすぎないよう、添付ファイル本体(fileDataUrl)を除いた軽量データをURL化
   const lightDocs = docsList.map(d => {
     const copy = { ...d };
     delete copy.fileDataUrl;
     return copy;
   });
   const payload = {
+    updatedAt: new Date().toISOString(),
     docs: lightDocs,
     qrItems: qrItemsList,
     customLocations: customLocationsList
@@ -1314,57 +1352,94 @@ function copyShareUrlToClipboard() {
     const shareUrl = `${baseUrl}#share=${encoded}`;
     copyTextFallback(
       shareUrl,
-      "🔗 共有URLをコピーしました！チャットやメールに貼って他の先生に送ってください"
+      "🔗 共有URLをコピーしました！共有シートに貼ってください"
     );
   } catch (e) {
     showToast("共有URLの作成に失敗しました", "⚠️");
   }
 }
 
-function checkAndLoadFromShareHash() {
+function checkAndApplyFromInitialHash() {
   const hash = window.location.hash || "";
   if (!hash.startsWith("#share=")) return false;
   try {
     const encoded = hash.slice("#share=".length);
     const parsed = decodeShareDataFromHash(encoded);
-    if (applyImportedPayload(parsed)) {
-      // 読み込み後はURLをすっきり戻す
+    if (applyOverwritePayload(parsed)) {
       history.replaceState(null, "", window.location.pathname + window.location.search);
-      showToast("共有リンクから最新データを自動反映しました！", "🎉");
+      showToast("共有URLの最新状態を反映しました", "🎉");
       return true;
     }
   } catch (e) {
-    showToast("共有リンクのデータ読み込みに失敗しました", "⚠️");
+    showToast("共有URLの読み込みに失敗しました", "⚠️");
   }
   return false;
 }
 
-function setupEasyShareUI() {
-  // 1. ヘッダーに「🔗 共有URLをコピー」ボタンを追加
+function renderDirectOpenNoticeIfNeeded(loadedFromShareHash) {
+  if (loadedFromShareHash) return;
+  if (document.getElementById("directOpenNoticeBanner")) return;
+
+  const banner = document.createElement("div");
+  banner.id = "directOpenNoticeBanner";
+  banner.className =
+    "bg-amber-50 border-b border-amber-200 text-amber-950 px-4 py-2 text-xs flex flex-wrap items-center justify-between gap-2 no-print";
+  banner.innerHTML = `
+    <div class="font-bold">
+      ⚠️ 共有URLを踏まずに開いています。編集・削除の前に、共有シートの最新共有URLから開いたか確認してください。
+    </div>
+    <button
+      type="button"
+      onclick="openSharedSheet()"
+      class="bg-amber-600 hover:bg-amber-700 text-white font-extrabold px-3 py-1 rounded-lg transition shrink-0"
+    >
+      📊 共有シートを開いて最新URLを確認
+    </button>
+  `;
+  const mainEl = document.querySelector("main") || document.body.firstElementChild;
+  if (mainEl && mainEl.parentNode) {
+    mainEl.parentNode.insertBefore(banner, mainEl);
+  }
+}
+
+function setupShareAndDropOverwrite() {
   const headerBackupArea = document.querySelector("header .flex.items-center.gap-2.text-xs");
-  if (headerBackupArea && !document.getElementById("copyShareUrlBtn")) {
-    const shareBtn = document.createElement("button");
-    shareBtn.type = "button";
-    shareBtn.id = "copyShareUrlBtn";
-    shareBtn.onclick = copyShareUrlToClipboard;
-    shareBtn.className =
-      "bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-2 rounded-lg font-extrabold transition flex items-center gap-1 shadow-xs";
-    shareBtn.title = "今のデータをURLにしてコピー。他の先生は開くだけで反映されます";
-    shareBtn.textContent = "🔗 共有URLをコピー";
-    headerBackupArea.prepend(shareBtn);
+  if (headerBackupArea) {
+    if (!document.getElementById("openSharedSheetBtn")) {
+      const sheetBtn = document.createElement("button");
+      sheetBtn.type = "button";
+      sheetBtn.id = "openSharedSheetBtn";
+      sheetBtn.onclick = openSharedSheet;
+      sheetBtn.className =
+        "bg-amber-500 hover:bg-amber-400 text-slate-950 px-3 py-2 rounded-lg font-extrabold transition flex items-center gap-1 shadow-xs";
+      sheetBtn.title = "共有スプレッドシートを開きます（初回はURLを登録）";
+      sheetBtn.textContent = "📊 共有シートを開く";
+      headerBackupArea.prepend(sheetBtn);
+    }
+
+    if (!document.getElementById("copyShareUrlBtn")) {
+      const shareBtn = document.createElement("button");
+      shareBtn.type = "button";
+      shareBtn.id = "copyShareUrlBtn";
+      shareBtn.onclick = copyShareUrlToClipboard;
+      shareBtn.className =
+        "bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-2 rounded-lg font-extrabold transition flex items-center gap-1 shadow-xs";
+      shareBtn.title = "現在の状態を共有URLとしてコピー（スプレッドシート貼り付け用）";
+      shareBtn.textContent = "🔗 共有URLをコピー";
+      headerBackupArea.insertBefore(shareBtn, document.getElementById("openSharedSheetBtn").nextSibling);
+    }
   }
 
-  // 2. 画面のどこにファイルを落としても読み込める「全画面ドロップ受け皿」を設置
   if (!document.getElementById("fullScreenDropOverlay")) {
     const overlay = document.createElement("div");
     overlay.id = "fullScreenDropOverlay";
     overlay.className =
-      "fixed inset-0 z-50 hidden bg-blue-900/80 backdrop-blur-xs flex items-center justify-center p-6 pointer-events-none";
+      "fixed inset-0 z-50 hidden bg-slate-900/75 flex items-center justify-center p-6 pointer-events-none";
     overlay.innerHTML = `
-      <div class="border-4 border-dashed border-white rounded-3xl p-10 text-center text-white max-w-md">
-        <div class="text-5xl mb-3">📥</div>
-        <div class="text-xl font-extrabold">そのまま指を離すとデータを読み込みます</div>
-        <div class="text-sm text-blue-100 mt-1">共有フォルダのバックアップファイル（.json）を画面にドロップ</div>
+      <div class="border-4 border-dashed border-white rounded-3xl p-8 text-center text-white max-w-md">
+        <div class="text-4xl mb-2">📥</div>
+        <div class="text-lg font-extrabold">ドロップするとそのデータで反映します</div>
+        <div class="text-xs text-slate-200 mt-1">JSONファイルを画面に離してください（削除も反映）</div>
       </div>
     `;
     document.body.appendChild(overlay);
@@ -1391,14 +1466,11 @@ function setupEasyShareUI() {
       dragCounter = 0;
       overlay.classList.add("hidden");
       const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-      if (file) readJsonFileAndApply(file);
+      if (file) readJsonFileAndOverwrite(file);
     });
   }
 }
 
-// =========================================================================
-// JSONバックアップ保存・復元
-// =========================================================================
 function exportAllData() {
   const bundle = {
     exportedAt: new Date().toISOString(),
@@ -1413,13 +1485,13 @@ function exportAllData() {
   a.download = `teacher_management_backup_${new Date().toISOString().slice(0, 10)}.json`;
   a.click();
   URL.revokeObjectURL(url);
-  showToast("全データをバックアップファイルとして保存しました", "💾");
+  showToast("全データを保存しました", "💾");
 }
 
 function importAllData(event) {
   const file = event.target.files && event.target.files[0];
   if (!file) return;
-  readJsonFileAndApply(file);
+  readJsonFileAndOverwrite(file);
   event.target.value = "";
 }
 
@@ -1427,10 +1499,11 @@ function importAllData(event) {
 window.addEventListener("load", () => {
   loadAllData();
   initCustomLocationUI();
-  setupEasyShareUI();
+  setupShareAndDropOverwrite();
   renderDocs();
   renderQrItems();
-  checkAndLoadFromShareHash();
+  const loadedFromShare = checkAndApplyFromInitialHash();
+  renderDirectOpenNoticeIfNeeded(loadedFromShare);
 });
 </script>
 </body>
