@@ -1168,5 +1168,114 @@ window.addEventListener("load", () => {
   renderQrItems();
 });
 </script>
+  <script>
+(function() {
+  const STORAGE_KEY = 'material_checker_custom_locations_v1';
+
+  // デフォルトの保管場所リスト
+  const DEFAULT_LOCATIONS = [
+    '🗄️ 職員室・中央棚',
+    '🖨️ 印刷室・教材室',
+    '🔬 理科室・特別教室',
+    '🏀 体育館・体育倉庫',
+    '💻 放送室・ICT機器庫',
+    '📁 書庫・キャビネット'
+  ];
+
+  // 保存済みのカスタム保管場所を取得
+  function getCustomLocations() {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      return saved ? JSON.parse(saved) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  // カスタム保管場所を保存
+  function saveCustomLocations(list) {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+  }
+
+  // ページ内の「保管場所」関連のselect要素をすべて取得して選択肢を同期
+  function syncLocationSelects() {
+    const allLocations = [...DEFAULT_LOCATIONS, ...getCustomLocations()];
+    const selects = document.querySelectorAll('select');
+
+    selects.forEach(select => {
+      const optionsText = Array.from(select.options).map(o => o.text);
+      // 「職員室・中央棚」を含むセレクトボックスを保管場所プルダウンと判定
+      if (!optionsText.some(t => t.includes('職員室・中央棚'))) return;
+
+      const currentVal = select.value;
+      const hasAllOption = optionsText[0] && optionsText[0].includes('すべての保管場所');
+
+      // 選択肢を再構築
+      select.innerHTML = '';
+      if (hasAllOption) {
+        const allOpt = document.createElement('option');
+        allOpt.value = '';
+        allOpt.textContent = 'すべての保管場所';
+        select.appendChild(allOpt);
+      }
+
+      allLocations.forEach(loc => {
+        const opt = document.createElement('option');
+        opt.value = loc;
+        opt.textContent = loc;
+        select.appendChild(opt);
+      });
+
+      // 元の選択状態を復元
+      if (currentVal && allLocations.includes(currentVal)) {
+        select.value = currentVal;
+      }
+    });
+  }
+
+  // 新しい保管場所を追加する関数（ボタンから呼び出し）
+  window.addCustomLocation = function() {
+    const input = document.getElementById('newLocationInput');
+    if (!input) return;
+
+    const newLoc = input.value.trim();
+    if (!newLoc) {
+      alert('追加する保管場所の名前を入力してください。');
+      return;
+    }
+
+    const customList = getCustomLocations();
+    const allList = [...DEFAULT_LOCATIONS, ...customList];
+
+    if (allList.includes(newLoc)) {
+      alert('その保管場所はすでに登録されています。');
+      return;
+    }
+
+    customList.push(newLoc);
+    saveCustomLocations(customList);
+    syncLocationSelects();
+
+    // 登録モーダル内のプルダウンを追加した場所に自動選択
+    const modalSelect = document.getElementById('qrLocationSelect') || 
+      Array.from(document.querySelectorAll('select')).find(s => 
+        !s.options[0]?.text.includes('すべての保管場所') && 
+        Array.from(s.options).some(o => o.text.includes('職員室・中央棚'))
+      );
+    if (modalSelect) {
+      modalSelect.value = newLoc;
+    }
+
+    input.value = '';
+  };
+
+  // ページ読み込み時に実行
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', syncLocationSelects);
+  } else {
+    syncLocationSelects();
+  }
+})();
+</script>
 </body>
 </html>
